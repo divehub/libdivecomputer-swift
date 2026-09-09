@@ -2,6 +2,21 @@ import XCTest
 @testable import LibDiveComputer
 
 final class CBackedDiveComputerTests: XCTestCase {
+    func testCloseDrainsQueuedShutdownBeforeClosingStream() async throws {
+        let session = ScriptedShearwaterSession(fixture: try .bundledTeric())
+        session.queueShutdown = true
+        let stream = BLECustomStream(session: session, readMode: .notificationPackets)
+        session.stream = stream
+        let device = try await CBackedDiveComputer.open(descriptor: .shearwater(product: "Petrel 2"), stream: stream)
+        _ = try await device.download()
+        await device.close()
+        await device.close()
+        XCTAssertEqual(session.shutdownCommands, [Data([0x2E, 0x90, 0x20, 0x00])])
+        XCTAssertEqual(session.shutdownEvents, ["queued", "drained", "closed"])
+        XCTAssertEqual(session.pendingShutdown, false)
+        XCTAssertEqual(session.closeCount, 1)
+    }
+
     func testCDriverDownloadsAndParsesFixtureThroughBLECallbacks() async throws {
         let fixture = try DummyDiveFixture.bundledTeric()
         let session = ScriptedShearwaterSession(fixture: fixture)
@@ -83,6 +98,7 @@ final class CBackedDiveComputerTests: XCTestCase {
         await device.close()
         do { _ = try await pending.value; XCTFail("Close should cancel pending transfer") } catch is CancellationError {} catch { XCTFail("\(error)") }
         XCTAssertEqual(session.closeCount, 1)
+        XCTAssertEqual(session.drainCount, 0)
     }
 
     func testTaskCancellationInterruptsCRead() async throws {
@@ -110,9 +126,14 @@ private final class ScriptedShearwaterSession: BLEStreamSession {
     weak var stream: BLECustomStream?
     var corruptReply = false
     var dropReplies = false
+    var queueShutdown = false
+    private(set) var pendingShutdown = false
+    private(set) var shutdownCommands: [Data] = []
+    private(set) var shutdownEvents: [String] = []
     var onFirstRequest: (() -> Void)?
     private(set) var diveRequests = 0
     private(set) var closeCount = 0
+    private(set) var drainCount = 0
     private(set) var unexpectedRequests: [String] = []
     private let fixture: DummyDiveFixture
     private var transfer: [UInt8] = []
@@ -133,7 +154,14 @@ private final class ScriptedShearwaterSession: BLEStreamSession {
         }
         requestBytes.removeAll()
         let request = Array(decoded.dropFirst(4))
-        if request.first == 0x2E { return .init(status: .success, bytesWritten: data.count) } // shutdown
+        if request.first == 0x2E {
+            shutdownCommands.append(Data(request))
+            if queueShutdown {
+                pendingShutdown = true
+                shutdownEvents.append("queued")
+            }
+            return .init(status: .success, bytesWritten: data.count)
+        }
         onFirstRequest?(); onFirstRequest = nil
         if dropReplies { return .init(status: .success, bytesWritten: data.count) }
         if corruptReply { stream?.receive(Data([1, 0, 0, 0xC0])); return .init(status: .success, bytesWritten: data.count) }
@@ -205,5 +233,16 @@ private final class ScriptedShearwaterSession: BLEStreamSession {
 
     func readCharacteristic(uuid: UUID, maximumLength: Int, timeoutMilliseconds: Int) -> BLEStreamCharacteristicReadResult { .init(status: .unsupported, data: Data()) }
     func writeCharacteristic(uuid: UUID, data: Data, timeoutMilliseconds: Int) -> BLEStreamOperationStatus { .unsupported }
-    func close() { closeCount += 1 }
+    func finishPendingWrites(timeoutMilliseconds: Int) -> BLEStreamOperationStatus {
+        drainCount += 1
+        if pendingShutdown {
+            pendingShutdown = false
+            shutdownEvents.append("drained")
+        }
+        return .success
+    }
+    func close() {
+        closeCount += 1
+        if queueShutdown { shutdownEvents.append(pendingShutdown ? "discarded" : "closed") }
+    }
 }

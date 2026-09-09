@@ -111,7 +111,16 @@ Windows resources, and USB/HID implementation builds are not covered here.
 Existing C `DEBUG` macro-redefinition warnings remain.
 
 Physical results in [Petrel 2 evidence](testing/petrel2-hardware.md) used the old
-`9f114e9` snapshot. Offline re-decoding does not validate the updated wire
-protocol. A new full-history transfer and a separately prepared incremental
-run require the user to re-enter Petrel Bluetooth mode; no physical connection
-was attempted during this conversion.
+`9f114e9` snapshot. Offline re-decoding alone does not validate the updated wire
+protocol; no physical connection was attempted during the conversion itself.
+
+Before that physical run, the user reported a `DISCONNECT` screen at the end of
+the earlier downloads. A subsequent wrapper-only
+[shutdown fix](testing/petrel2-shutdown.md) keeps the link alive briefly after C
+sends its final command. The submodule pin and upstream C sources are unchanged.
+
+A subsequent user-prepared full download with this pin and the shutdown fix
+passed: all 14 dives match the previous export exactly, and independent C
+decoding agrees. See the [physical run](testing/petrel2-shutdown.md#physical-full-history-check).
+The user confirmed clean exit without `DISCONNECT`. A separately prepared
+incremental run with the new pin remains pending.

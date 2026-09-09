@@ -38,6 +38,7 @@ final class CoreBluetoothPeripheralSession: NSObject, BLEStreamSession, CBPeriph
     private let failureHandler: (BLEStreamOperationStatus) -> Void
     private weak var previousDelegate: CBPeripheralDelegate?
     private let condition = NSCondition()
+    private let shutdownWait = BLEShutdownWait()
     private var readyStatus: BLEStreamOperationStatus?
     private var pendingWriteStatus: BLEStreamOperationStatus?
     private var pendingReadUUID: CBUUID?
@@ -124,6 +125,7 @@ final class CoreBluetoothPeripheralSession: NSObject, BLEStreamSession, CBPeriph
                 waitingWrite = (data, characteristic)
             } else {
                 peripheral.writeValue(data, for: characteristic, type: type)
+                shutdownWait.recordWrite()
                 if type == .withoutResponse { pendingWriteStatus = .success; condition.broadcast() }
             }
         }
@@ -169,7 +171,15 @@ final class CoreBluetoothPeripheralSession: NSObject, BLEStreamSession, CBPeriph
         return write(data, characteristic: found, timeoutMilliseconds: timeoutMilliseconds)
     }
 
+    func finishPendingWrites(timeoutMilliseconds: Int) -> BLEStreamOperationStatus {
+        guard !Thread.isMainThread, DispatchQueue.getSpecific(key: callbackQueueKey) == nil else {
+            return .invalidArguments
+        }
+        return shutdownWait.wait(milliseconds: timeoutMilliseconds)
+    }
+
     func close() {
+        shutdownWait.cancel()
         condition.lock()
         let wasClosed = closed
         closed = true
@@ -215,6 +225,7 @@ final class CoreBluetoothPeripheralSession: NSObject, BLEStreamSession, CBPeriph
     func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
         condition.lock()
         if pendingWriteUUID == characteristic.uuid {
+            if error == nil { shutdownWait.recordWrite() }
             pendingWriteStatus = error == nil ? .success : .io
             condition.broadcast()
         }
@@ -227,6 +238,7 @@ final class CoreBluetoothPeripheralSession: NSObject, BLEStreamSession, CBPeriph
         guard !closed, let (data, characteristic) = waitingWrite, peripheral.canSendWriteWithoutResponse else { return }
         waitingWrite = nil
         peripheral.writeValue(data, for: characteristic, type: .withoutResponse)
+        shutdownWait.recordWrite()
         pendingWriteStatus = .success
         condition.broadcast()
     }

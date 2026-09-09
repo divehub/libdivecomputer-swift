@@ -141,7 +141,9 @@ Keep the session alive throughout the operation. For a longer-lived app session:
 - Forward physical link loss immediately with `session.linkDidDisconnect()`.
 - Use `detach()` for immediate teardown/cancellation; call `await close()` to
   await resource cleanup. Idle `close()` lets C send its shutdown command before
-  closing the stream. The host still cancels the physical link.
+  closing the stream, with up to 500 ms of settling time after the final BLE
+  write. The host must await this before cancelling the physical link. This
+  delay is best effort; it is not a device acknowledgement.
 
 C work runs on a serial worker queue. Concurrent downloads are rejected. Cancel
 the Swift task to interrupt a transfer; the resulting session must be closed and
@@ -288,7 +290,12 @@ workflows. Current results and remaining hardware checks are recorded in
 Physical validation of the refactored CLI/attached-session path on a
 **Shearwater Petrel 2 (firmware 97)** passed on 2026-09-09: automatic discovery,
 connection, notification setup, a complete C-backed download, parsing, export,
-and session closure. All 14 logs (253,696 raw bytes; 5,816 samples) matched their
+and CLI completion. The user subsequently reported a `DISCONNECT` error on the
+Petrel's screen; graceful device-side shutdown was not verified. The
+[shutdown fix](docs/testing/petrel2-shutdown.md) subsequently passed a full
+download with the updated C library, and the user confirmed clean exit without
+`DISCONNECT`.
+All 14 logs (253,696 raw bytes; 5,816 samples) matched their
 JSON bytes and independent `dctool` summaries. A separately prepared incremental
 run using checkpoint `6A9D3EDE` returned zero new logs as expected. No C or
 build-wiring changes were needed. See [hardware evidence](docs/testing/petrel2-hardware.md).

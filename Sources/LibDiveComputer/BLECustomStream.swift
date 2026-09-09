@@ -72,7 +72,13 @@ protocol BLEStreamSession: AnyObject {
     func write(_ data: Data, timeoutMilliseconds: Int) -> BLEStreamWriteResult
     func readCharacteristic(uuid: UUID, maximumLength: Int, timeoutMilliseconds: Int) -> BLEStreamCharacteristicReadResult
     func writeCharacteristic(uuid: UUID, data: Data, timeoutMilliseconds: Int) -> BLEStreamOperationStatus
+    func finishPendingWrites(timeoutMilliseconds: Int) -> BLEStreamOperationStatus
     func close()
+}
+
+extension BLEStreamSession {
+    // Synchronous/in-memory sessions have nothing queued after write returns.
+    func finishPendingWrites(timeoutMilliseconds: Int) -> BLEStreamOperationStatus { .success }
 }
 
 struct BLECustomStreamOpenResult {
@@ -196,6 +202,14 @@ final class BLECustomStream: @unchecked Sendable {
         condition.unlock()
         if unavailable { return .init(status: .noDevice, bytesWritten: 0) }
         return session.write(data, timeoutMilliseconds: timeout)
+    }
+
+    func finishPendingWrites(timeoutMilliseconds: Int) -> BLEStreamOperationStatus {
+        condition.lock()
+        let unavailable = closed || terminalStatus != nil
+        condition.unlock()
+        guard !unavailable else { return .noDevice }
+        return session.finishPendingWrites(timeoutMilliseconds: timeoutMilliseconds)
     }
 
     /// Wake pending C reads on disconnect or cancellation instead of timing out.

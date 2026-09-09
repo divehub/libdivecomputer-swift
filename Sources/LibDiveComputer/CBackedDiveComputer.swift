@@ -145,11 +145,21 @@ final class CBackedDiveComputer: DiveComputerDevice, @unchecked Sendable {
     private func closeHandles() {
         guard !didCloseHandles else { return }
         didCloseHandles = true
-        if let device { dc_device_close(device); self.device = nil }
+        if let device { Self.closeDevice(device, stream: stream); self.device = nil }
         if let iostream { dc_iostream_close(iostream); self.iostream = nil }
         else { _ = stream.handleClose() }
         if let context { dc_context_free(context); self.context = nil }
         onClose()
+    }
+
+    private static func closeDevice(_ device: OpaquePointer, stream: BLECustomStream) {
+        // Shearwater's shutdown command has no protocol response. A successful
+        // C close can mean its last BLE write was only queued. Keep notifications
+        // and the host link alive briefly before the iostream releases them.
+        // Failed/cancelled connections still close immediately.
+        if dc_device_close(device) == DC_STATUS_SUCCESS {
+            _ = stream.finishPendingWrites(timeoutMilliseconds: 500)
+        }
     }
 
     private func perform<T>(_ body: @escaping () throws -> T) async throws -> T {
@@ -163,7 +173,7 @@ final class CBackedDiveComputer: DiveComputerDevice, @unchecked Sendable {
         let device = device, iostream = iostream, context = context
         let stream = stream, onClose = onClose
         queue.async {
-            if let device { dc_device_close(device) }
+            if let device { Self.closeDevice(device, stream: stream) }
             if let iostream { dc_iostream_close(iostream) }
             else { _ = stream.handleClose() }
             if let context { dc_context_free(context) }

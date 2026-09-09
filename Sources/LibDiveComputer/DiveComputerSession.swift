@@ -110,7 +110,12 @@ final class DiveSessionLifecycle {
     }
 
     func detach() { invalidate(state: .detached) }
-    func disconnected() { invalidate(state: .failed(.init(.disconnected, "Bluetooth device disconnected"))) }
+    func disconnected() {
+        // The device may drop the link in response to an orderly shutdown.
+        // A closed/detached session must not turn that expected event into failure.
+        guard state != .detached else { return }
+        invalidate(state: .failed(.init(.disconnected, "Bluetooth device disconnected")))
+    }
     func close() async {
         // An idle session can send the C driver's final shutdown packet before
         // notifications close. Detach/cancellation still abort immediately.

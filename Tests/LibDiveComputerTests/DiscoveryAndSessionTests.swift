@@ -162,7 +162,8 @@ final class DiscoveryAndSessionTests: XCTestCase {
 @MainActor
 private final class ShutdownRecorder {
     var events: [String] = []
-    func closed() { events.append("close") }
+    var duringClose: (() -> Void)?
+    func closed() { events.append("close"); duringClose?() }
 }
 
 private actor ShutdownDevice: DiveComputerDevice {
@@ -181,6 +182,18 @@ private actor ShutdownDevice: DiveComputerDevice {
 }
 
 extension DiscoveryAndSessionTests {
+    @MainActor
+    func testDeviceDisconnectDuringOrderlyCloseIsNotAProtocolFailure() async throws {
+        let recorder = ShutdownRecorder()
+        let device = try ShutdownDevice(recorder: recorder)
+        let lifecycle = DiveSessionLifecycle()
+        recorder.duringClose = { lifecycle.disconnected() }
+        try await lifecycle.attach(abort: { recorder.events.append("abort") }) { device }
+        await lifecycle.close()
+        XCTAssertEqual(lifecycle.state, .detached)
+        XCTAssertEqual(recorder.events, ["close", "abort"])
+    }
+
     @MainActor
     func testOrderlyCloseFinishesDriverBeforeAbortingStream() async throws {
         let recorder = ShutdownRecorder()

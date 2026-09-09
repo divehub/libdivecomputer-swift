@@ -1,9 +1,15 @@
 # Petrel 2 hardware verification
 
-These physical results used upstream `9f114e9`. The later submodule update to
-`2a3711b` passed offline re-decoding of these logs, but its changed Shearwater
-wire protocol still needs a new user-prepared hardware run. See
-[upstream validation](../upstream.md).
+The original physical results below used upstream `9f114e9`. A later full
+download with `2a3711b` and the shutdown fix reproduced all 14 dives exactly;
+see the [new physical run](petrel2-shutdown.md#physical-full-history-check).
+The user confirmed that this later run exited cleanly without `DISCONNECT`.
+The updated incremental path remains pending.
+
+Correction: although both CLI runs exited successfully, the user subsequently
+reported a `DISCONNECT` error on the Petrel after download. These results prove
+transfer/parsing and host cleanup, not graceful device-side shutdown. See the
+[shutdown investigation and next check](petrel2-shutdown.md).
 
 2026-09-09. Physical Shearwater Petrel 2, firmware 97, reported C model 3.
 These runs exercise the refactored host-owned central and attached library
@@ -21,7 +27,7 @@ mode before each connected run.
 
 The scan returned `Petrel` as supported. Automatic identification selected the
 Petrel 2 opening descriptor without a product override. Connection, notification
-setup, C-backed enumeration/parsing, export, and session closure succeeded; the
+setup, C-backed enumeration/parsing, export, and host cleanup succeeded; the
 CLI exited with status 0. No limit or fingerprint was supplied.
 
 | Check | Result |
@@ -74,6 +80,10 @@ Local evidence:
 - Verification results: `/tmp/libdc-petrel2-refactored-incremental-verification.json`
 
 ## Remaining hardware coverage
+
+The updated C protocol passed a full-history transfer, and the user confirmed
+clean device-side shutdown with the new settling period. A separately prepared
+incremental transfer with the new C pin remains to be checked.
 
 Physical interruption and DivePlanner's physical UI/central path remain
 unverified; its simulated UI coverage and the CLI hardware results cover
