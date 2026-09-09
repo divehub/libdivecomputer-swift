@@ -8,7 +8,7 @@ public let DC_IOCTL_BLE_SET_ACCESSCODE: UInt32 = 0x8000_6202
 public let DC_IOCTL_BLE_CHARACTERISTIC_READ: UInt32 = 0x4000_6203
 public let DC_IOCTL_BLE_CHARACTERISTIC_WRITE: UInt32 = 0x8000_6203
 
-public enum BLEStreamOperationStatus: Equatable {
+public enum BLEStreamOperationStatus: Equatable, Sendable {
     case success
     case timeout
     case unsupported
@@ -46,7 +46,7 @@ public enum BLEStreamOperationStatus: Equatable {
     }
 }
 
-public struct BLEStreamWriteResult: Equatable {
+public struct BLEStreamWriteResult: Equatable, Sendable {
     public var status: BLEStreamOperationStatus
     public var bytesWritten: Int
 
@@ -56,7 +56,7 @@ public struct BLEStreamWriteResult: Equatable {
     }
 }
 
-public struct BLEStreamCharacteristicReadResult: Equatable {
+public struct BLEStreamCharacteristicReadResult: Equatable, Sendable {
     public var status: BLEStreamOperationStatus
     public var data: Data
 
@@ -95,24 +95,43 @@ public struct BLECustomStreamReadResult: Equatable {
     }
 }
 
-public final class BLECustomStream {
+/// Byte streams remain available for callers that need exact-length reads.
+/// Shearwater BLE requires notification boundaries to be preserved.
+public enum BLEStreamReadMode: Sendable {
+    case byteStream
+    case notificationPackets
+}
+
+public final class BLECustomStream: @unchecked Sendable {
     private let session: BLEStreamSession
     private let condition = NSCondition()
     private var inboundBuffer = Data()
+    private var inboundPackets: [Data] = []
+    private let readMode: BLEStreamReadMode
+    private var terminalStatus: dc_status_t?
     private var readTimeoutMilliseconds = -1
     private var closed = false
+    private var opened = false
 
-    public init(session: BLEStreamSession) {
+    public init(session: BLEStreamSession, readMode: BLEStreamReadMode = .byteStream) {
         self.session = session
+        self.readMode = readMode
     }
 
     public var availableByteCount: Int {
         condition.lock()
         defer { condition.unlock() }
-        return inboundBuffer.count
+        return readMode == .notificationPackets ? inboundPackets.reduce(0) { $0 + $1.count } : inboundBuffer.count
     }
 
     public func open(context: OpaquePointer?) -> BLECustomStreamOpenResult {
+        condition.lock()
+        guard !opened, !closed, terminalStatus == nil else {
+            condition.unlock()
+            return .init(status: DC_STATUS_INVALIDARGS, iostream: nil)
+        }
+        opened = true
+        condition.unlock()
         var callbacks = Self.callbacks
         var iostream: OpaquePointer?
         let userdata = Unmanaged.passRetained(self).toOpaque()
@@ -127,7 +146,9 @@ public final class BLECustomStream {
         guard !data.isEmpty else { return }
 
         condition.lock()
-        inboundBuffer.append(data)
+        guard !closed, terminalStatus == nil else { condition.unlock(); return }
+        if readMode == .notificationPackets { inboundPackets.append(data) }
+        else { inboundBuffer.append(data) }
         condition.broadcast()
         condition.unlock()
     }
@@ -143,25 +164,51 @@ public final class BLECustomStream {
     func handlePoll(timeoutMilliseconds: Int32) -> dc_status_t {
         condition.lock()
         defer { condition.unlock() }
-        return waitForBytesLocked(minimumCount: 1, timeoutMilliseconds: Int(timeoutMilliseconds)) ? DC_STATUS_SUCCESS : DC_STATUS_TIMEOUT
+        let ready = waitForBytesLocked(minimumCount: 1, timeoutMilliseconds: Int(timeoutMilliseconds))
+        return terminalStatus ?? (closed ? DC_STATUS_NODEVICE : (ready ? DC_STATUS_SUCCESS : DC_STATUS_TIMEOUT))
     }
 
     func handleRead(maximumByteCount: Int) -> BLECustomStreamReadResult {
         condition.lock()
-        let timeout = readTimeoutMilliseconds
-        _ = waitForBytesLocked(minimumCount: maximumByteCount, timeoutMilliseconds: timeout)
-
+        defer { condition.unlock() }
+        guard maximumByteCount >= 0 else { return .init(status: DC_STATUS_INVALIDARGS, bytes: Data()) }
+        if maximumByteCount == 0 { return .init(status: DC_STATUS_SUCCESS, bytes: Data()) }
+        _ = waitForBytesLocked(minimumCount: readMode == .notificationPackets ? 1 : maximumByteCount,
+            timeoutMilliseconds: readTimeoutMilliseconds)
+        if let status = terminalStatus { return .init(status: status, bytes: Data()) }
+        if closed { return .init(status: DC_STATUS_NODEVICE, bytes: Data()) }
+        if readMode == .notificationPackets {
+            guard let packet = inboundPackets.first else { return .init(status: DC_STATUS_TIMEOUT, bytes: Data()) }
+            guard packet.count <= maximumByteCount else { return .init(status: DC_STATUS_INVALIDARGS, bytes: Data()) }
+            inboundPackets.removeFirst()
+            return .init(status: DC_STATUS_SUCCESS, bytes: packet)
+        }
         let count = min(maximumByteCount, inboundBuffer.count)
-        let bytes = inboundBuffer.prefix(count)
+        let bytes = Data(inboundBuffer.prefix(count))
         inboundBuffer.removeFirst(count)
-        condition.unlock()
-
-        let status: dc_status_t = count == maximumByteCount ? DC_STATUS_SUCCESS : DC_STATUS_TIMEOUT
-        return BLECustomStreamReadResult(status: status, bytes: Data(bytes))
+        return .init(status: count == maximumByteCount ? DC_STATUS_SUCCESS : DC_STATUS_TIMEOUT, bytes: bytes)
     }
 
     func handleWrite(_ data: Data) -> BLEStreamWriteResult {
-        session.write(data, timeoutMilliseconds: readTimeoutMilliseconds)
+        condition.lock()
+        let timeout = readTimeoutMilliseconds
+        let unavailable = closed || terminalStatus != nil
+        condition.unlock()
+        if unavailable { return .init(status: .noDevice, bytesWritten: 0) }
+        return session.write(data, timeoutMilliseconds: timeout)
+    }
+
+    /// Wake pending C reads on disconnect or cancellation instead of timing out.
+    public func finish(status: BLEStreamOperationStatus = .noDevice) {
+        condition.lock()
+        if terminalStatus == nil { terminalStatus = status.dcStatus }
+        condition.broadcast()
+        condition.unlock()
+    }
+
+    public func cancel() {
+        finish(status: .cancelled)
+        _ = handleClose()
     }
 
     func handleIOCTL(request: UInt32, data: UnsafeMutableRawPointer?, size: Int) -> dc_status_t {
@@ -183,6 +230,7 @@ public final class BLECustomStream {
         condition.lock()
         if direction == DC_DIRECTION_INPUT || direction == DC_DIRECTION_ALL {
             inboundBuffer.removeAll(keepingCapacity: true)
+            inboundPackets.removeAll(keepingCapacity: true)
         }
         condition.unlock()
         return DC_STATUS_SUCCESS
@@ -190,7 +238,9 @@ public final class BLECustomStream {
 
     func handleClose() -> dc_status_t {
         condition.lock()
+        guard !closed else { condition.unlock(); return DC_STATUS_SUCCESS }
         closed = true
+        inboundPackets.removeAll()
         inboundBuffer.removeAll(keepingCapacity: false)
         condition.broadcast()
         condition.unlock()
@@ -199,28 +249,31 @@ public final class BLECustomStream {
     }
 
     private func waitForBytesLocked(minimumCount: Int, timeoutMilliseconds: Int) -> Bool {
-        if minimumCount == 0 || inboundBuffer.count >= minimumCount {
+        func ready() -> Bool {
+            readMode == .notificationPackets ? !inboundPackets.isEmpty : inboundBuffer.count >= minimumCount
+        }
+        if minimumCount == 0 || ready() {
             return true
         }
 
-        if timeoutMilliseconds == 0 || closed {
+        if timeoutMilliseconds == 0 || closed || terminalStatus != nil {
             return false
         }
 
         if timeoutMilliseconds < 0 {
-            while inboundBuffer.count < minimumCount && !closed {
+            while !ready() && !closed && terminalStatus == nil {
                 condition.wait()
             }
-            return inboundBuffer.count >= minimumCount
+            return ready()
         }
 
         let deadline = Date(timeIntervalSinceNow: TimeInterval(timeoutMilliseconds) / 1_000)
-        while inboundBuffer.count < minimumCount && !closed {
+        while !ready() && !closed && terminalStatus == nil {
             if !condition.wait(until: deadline) {
                 break
             }
         }
-        return inboundBuffer.count >= minimumCount
+        return ready()
     }
 
     private func handleGetName(data: UnsafeMutableRawPointer?, size: Int) -> dc_status_t {
@@ -291,7 +344,7 @@ private extension BLECustomStream {
             value?.pointee = stream(from: userdata)?.availableByteCount ?? 0
             return DC_STATUS_SUCCESS
         },
-        configure: { _, _, _, _, _, _ in DC_STATUS_UNSUPPORTED },
+        configure: { _, _, _, _, _, _ in DC_STATUS_SUCCESS },
         poll: { userdata, timeout in
             stream(from: userdata)?.handlePoll(timeoutMilliseconds: timeout) ?? DC_STATUS_INVALIDARGS
         },

@@ -1,5 +1,9 @@
 // swift-tools-version:5.10
 import PackageDescription
+import Foundation
+
+let cliInfoPlist = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    .appendingPathComponent("Sources/ShearwaterCLI/Info.plist").path
 
 let package = Package(
     name: "LibDiveComputer",
@@ -8,6 +12,7 @@ let package = Package(
         .macOS(.v12),
     ],
     products: [
+        .executable(name: "shearwater-cli", targets: ["ShearwaterCLI"]),
         .library(
             name: "Clibdivecomputer",
             targets: ["Clibdivecomputer"]
@@ -22,6 +27,15 @@ let package = Package(
         ),
     ],
     targets: [
+        .executableTarget(
+            name: "ShearwaterCLI",
+            dependencies: ["LibDiveComputer"],
+            exclude: ["Info.plist"],
+            linkerSettings: [.unsafeFlags([
+                "-Xlinker", "-sectcreate", "-Xlinker", "__TEXT", "-Xlinker", "__info_plist", "-Xlinker", cliInfoPlist,
+            ], .when(platforms: [.macOS]))]
+        ),
+        .testTarget(name: "ShearwaterCLITests", dependencies: ["ShearwaterCLI"]),
         .target(
             name: "Clibdivecomputer",
             path: "libdivecomputer",
@@ -51,7 +65,8 @@ let package = Package(
         ),
         .target(
             name: "LibDiveComputer",
-            dependencies: ["Clibdivecomputer"]
+            dependencies: ["Clibdivecomputer"],
+            resources: [.copy("Resources/teric.bin")]
         ),
         .executableTarget(
             name: "dctool",

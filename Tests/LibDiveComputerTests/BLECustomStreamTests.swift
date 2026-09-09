@@ -4,6 +4,45 @@ import Foundation
 import XCTest
 
 final class BLECustomStreamTests: XCTestCase {
+    func testNotificationPacketsPreserveBoundariesAndAllowShortReads() {
+        let stream = BLECustomStream(session: FakeBLEStreamSession(), readMode: .notificationPackets)
+        stream.handleSetTimeout(milliseconds: 0)
+        stream.receive(Data([1, 0, 0xAA, 0xC0]))
+        stream.receive(Data([1, 0, 0xBB, 0xC0]))
+        XCTAssertEqual(stream.availableByteCount, 8)
+        let first = stream.handleRead(maximumByteCount: 256)
+        XCTAssertEqual(first.status, DC_STATUS_SUCCESS)
+        XCTAssertEqual(first.bytes, Data([1, 0, 0xAA, 0xC0]))
+        XCTAssertEqual(stream.handleRead(maximumByteCount: 256).bytes, Data([1, 0, 0xBB, 0xC0]))
+        XCTAssertEqual(stream.handleRead(maximumByteCount: 256).status, DC_STATUS_TIMEOUT)
+    }
+
+    func testOversizedPacketIsNotSilentlySplitAndPurgeClearsPackets() {
+        let stream = BLECustomStream(session: FakeBLEStreamSession(), readMode: .notificationPackets)
+        stream.handleSetTimeout(milliseconds: 0)
+        stream.receive(Data([1, 2, 3]))
+        XCTAssertEqual(stream.handleRead(maximumByteCount: 2).status, DC_STATUS_INVALIDARGS)
+        XCTAssertEqual(stream.availableByteCount, 3)
+        XCTAssertEqual(stream.handlePurge(direction: DC_DIRECTION_INPUT), DC_STATUS_SUCCESS)
+        XCTAssertEqual(stream.availableByteCount, 0)
+    }
+
+    func testDisconnectAndCancellationWakeBlockedReads() async {
+        for status: BLEStreamOperationStatus in [.noDevice, .cancelled] {
+            let stream = BLECustomStream(session: FakeBLEStreamSession(), readMode: .notificationPackets)
+            let done = expectation(description: "Read woke")
+            DispatchQueue.global().async {
+                XCTAssertEqual(stream.handleRead(maximumByteCount: 256).status, status.dcStatus)
+                done.fulfill()
+            }
+            stream.finish(status: status)
+            stream.receive(Data([1]))
+            await fulfillment(of: [done], timeout: 1)
+            XCTAssertEqual(stream.availableByteCount, 0)
+            XCTAssertEqual(stream.handlePoll(timeoutMilliseconds: 0), status.dcStatus)
+        }
+    }
+
     func testPollAndReadUseBufferedDelegateBytes() {
         let session = FakeBLEStreamSession()
         let stream = BLECustomStream(session: session)
@@ -93,6 +132,7 @@ final class BLECustomStreamTests: XCTestCase {
 
         XCTAssertEqual(opened.status, DC_STATUS_SUCCESS)
         XCTAssertNotNil(opened.iostream)
+        XCTAssertEqual(stream.open(context: nil).status, DC_STATUS_INVALIDARGS)
         XCTAssertEqual(dc_iostream_get_transport(opened.iostream), DC_TRANSPORT_BLE)
         XCTAssertEqual(dc_iostream_close(opened.iostream), DC_STATUS_SUCCESS)
         XCTAssertTrue(session.isClosed)

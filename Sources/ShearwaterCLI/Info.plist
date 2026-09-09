@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>ai.divehub.shearwater-cli</string>
+<key>CFBundleName</key><string>Shearwater CLI</string>
+<key>NSBluetoothAlwaysUsageDescription</key><string>Scan for your Shearwater dive computer and download its dive logs.</string>
+</dict></plist>
