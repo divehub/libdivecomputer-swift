@@ -1,6 +1,6 @@
 # Current Slice
 
-Petrel 2 one-dive hardware validation: successfully scanned, connected, downloaded, parsed, exported, and closed a session with the user's Shearwater Petrel 2 (firmware 97); the 26,368-byte log has 627 samples, 3 gas mixes, duration 6197 seconds, max depth 44.8 m, and fingerprint `6A9D3EDE`, matching independent `dctool` decoding and byte-for-byte JSON verification. Capture: `/tmp/libdivecomputer-petrel2-hardware/download-1788918293-C10584AC/`; the user must manually re-enter Bluetooth mode before another connected run, so no reconnect was attempted.
+Repository setup commit: include the existing VS Code launch settings and the C source snapshot at upstream commit `9f114e9ac1afa5dc45b0b687ffcbe00bddf2ca55`, including its required generated version header. A fresh staged checkout built successfully and passed all 22 tests without the original local C checkout or ignored files.
 
 # Status
 

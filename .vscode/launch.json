@@ -1,0 +1,44 @@
+{
+    "configurations": [
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:libdivecomputer-swift}",
+            "name": "Debug dctool",
+            "target": "dctool",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug dctool"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:libdivecomputer-swift}",
+            "name": "Release dctool",
+            "target": "dctool",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release dctool"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:libdivecomputer-swift}",
+            "name": "Debug shearwater-cli",
+            "target": "shearwater-cli",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug shearwater-cli"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:libdivecomputer-swift}",
+            "name": "Release shearwater-cli",
+            "target": "shearwater-cli",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release shearwater-cli"
+        }
+    ]
+}

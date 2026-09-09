@@ -11,6 +11,14 @@ USB integration is outside this package's current scope.
 
 ## Build and test
 
+The C sources are committed as a vendored snapshot of upstream
+`libdivecomputer/libdivecomputer` at commit
+`9f114e9ac1afa5dc45b0b687ffcbe00bddf2ca55`. A normal clone includes them.
+The generated `libdivecomputer/include/libdivecomputer/version.h` is also
+tracked because SwiftPM does not run upstream Autoconf. It matches the
+`0.10.0-devel` values in the pinned `configure.ac`; regenerate it from
+`version.h.in` when updating the vendor snapshot.
+
 ```sh
 swift build
 swift test
