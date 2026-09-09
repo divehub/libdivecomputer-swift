@@ -1,0 +1,363 @@
+import Clibdivecomputer
+import Foundation
+
+public let DC_IOCTL_BLE_GET_NAME: UInt32 = 0x4000_6200
+public let DC_IOCTL_BLE_GET_PINCODE: UInt32 = 0x4000_6201
+public let DC_IOCTL_BLE_GET_ACCESSCODE: UInt32 = 0x4000_6202
+public let DC_IOCTL_BLE_SET_ACCESSCODE: UInt32 = 0x8000_6202
+public let DC_IOCTL_BLE_CHARACTERISTIC_READ: UInt32 = 0x4000_6203
+public let DC_IOCTL_BLE_CHARACTERISTIC_WRITE: UInt32 = 0x8000_6203
+
+public enum BLEStreamOperationStatus: Equatable {
+    case success
+    case timeout
+    case unsupported
+    case invalidArguments
+    case noDevice
+    case noAccess
+    case io
+    case protocolError
+    case dataFormat
+    case cancelled
+
+    var dcStatus: dc_status_t {
+        switch self {
+        case .success:
+            return DC_STATUS_SUCCESS
+        case .timeout:
+            return DC_STATUS_TIMEOUT
+        case .unsupported:
+            return DC_STATUS_UNSUPPORTED
+        case .invalidArguments:
+            return DC_STATUS_INVALIDARGS
+        case .noDevice:
+            return DC_STATUS_NODEVICE
+        case .noAccess:
+            return DC_STATUS_NOACCESS
+        case .io:
+            return DC_STATUS_IO
+        case .protocolError:
+            return DC_STATUS_PROTOCOL
+        case .dataFormat:
+            return DC_STATUS_DATAFORMAT
+        case .cancelled:
+            return DC_STATUS_CANCELLED
+        }
+    }
+}
+
+public struct BLEStreamWriteResult: Equatable {
+    public var status: BLEStreamOperationStatus
+    public var bytesWritten: Int
+
+    public init(status: BLEStreamOperationStatus, bytesWritten: Int) {
+        self.status = status
+        self.bytesWritten = bytesWritten
+    }
+}
+
+public struct BLEStreamCharacteristicReadResult: Equatable {
+    public var status: BLEStreamOperationStatus
+    public var data: Data
+
+    public init(status: BLEStreamOperationStatus, data: Data) {
+        self.status = status
+        self.data = data
+    }
+}
+
+public protocol BLEStreamSession: AnyObject {
+    var deviceName: String? { get }
+
+    func write(_ data: Data, timeoutMilliseconds: Int) -> BLEStreamWriteResult
+    func readCharacteristic(uuid: UUID, maximumLength: Int, timeoutMilliseconds: Int) -> BLEStreamCharacteristicReadResult
+    func writeCharacteristic(uuid: UUID, data: Data, timeoutMilliseconds: Int) -> BLEStreamOperationStatus
+    func close()
+}
+
+public struct BLECustomStreamOpenResult {
+    public var status: dc_status_t
+    public var iostream: OpaquePointer?
+
+    public init(status: dc_status_t, iostream: OpaquePointer?) {
+        self.status = status
+        self.iostream = iostream
+    }
+}
+
+public struct BLECustomStreamReadResult: Equatable {
+    public var status: dc_status_t
+    public var bytes: Data
+
+    public init(status: dc_status_t, bytes: Data) {
+        self.status = status
+        self.bytes = bytes
+    }
+}
+
+public final class BLECustomStream {
+    private let session: BLEStreamSession
+    private let condition = NSCondition()
+    private var inboundBuffer = Data()
+    private var readTimeoutMilliseconds = -1
+    private var closed = false
+
+    public init(session: BLEStreamSession) {
+        self.session = session
+    }
+
+    public var availableByteCount: Int {
+        condition.lock()
+        defer { condition.unlock() }
+        return inboundBuffer.count
+    }
+
+    public func open(context: OpaquePointer?) -> BLECustomStreamOpenResult {
+        var callbacks = Self.callbacks
+        var iostream: OpaquePointer?
+        let userdata = Unmanaged.passRetained(self).toOpaque()
+        let status = dc_custom_open(&iostream, context, DC_TRANSPORT_BLE, &callbacks, userdata)
+        if status != DC_STATUS_SUCCESS {
+            Unmanaged<BLECustomStream>.fromOpaque(userdata).release()
+        }
+        return BLECustomStreamOpenResult(status: status, iostream: iostream)
+    }
+
+    public func receive(_ data: Data) {
+        guard !data.isEmpty else { return }
+
+        condition.lock()
+        inboundBuffer.append(data)
+        condition.broadcast()
+        condition.unlock()
+    }
+
+    @discardableResult
+    func handleSetTimeout(milliseconds: Int32) -> dc_status_t {
+        condition.lock()
+        readTimeoutMilliseconds = Int(milliseconds)
+        condition.unlock()
+        return DC_STATUS_SUCCESS
+    }
+
+    func handlePoll(timeoutMilliseconds: Int32) -> dc_status_t {
+        condition.lock()
+        defer { condition.unlock() }
+        return waitForBytesLocked(minimumCount: 1, timeoutMilliseconds: Int(timeoutMilliseconds)) ? DC_STATUS_SUCCESS : DC_STATUS_TIMEOUT
+    }
+
+    func handleRead(maximumByteCount: Int) -> BLECustomStreamReadResult {
+        condition.lock()
+        let timeout = readTimeoutMilliseconds
+        _ = waitForBytesLocked(minimumCount: maximumByteCount, timeoutMilliseconds: timeout)
+
+        let count = min(maximumByteCount, inboundBuffer.count)
+        let bytes = inboundBuffer.prefix(count)
+        inboundBuffer.removeFirst(count)
+        condition.unlock()
+
+        let status: dc_status_t = count == maximumByteCount ? DC_STATUS_SUCCESS : DC_STATUS_TIMEOUT
+        return BLECustomStreamReadResult(status: status, bytes: Data(bytes))
+    }
+
+    func handleWrite(_ data: Data) -> BLEStreamWriteResult {
+        session.write(data, timeoutMilliseconds: readTimeoutMilliseconds)
+    }
+
+    func handleIOCTL(request: UInt32, data: UnsafeMutableRawPointer?, size: Int) -> dc_status_t {
+        switch request {
+        case DC_IOCTL_BLE_GET_NAME:
+            return handleGetName(data: data, size: size)
+        case DC_IOCTL_BLE_GET_PINCODE, DC_IOCTL_BLE_GET_ACCESSCODE, DC_IOCTL_BLE_SET_ACCESSCODE:
+            return DC_STATUS_UNSUPPORTED
+        case DC_IOCTL_BLE_CHARACTERISTIC_READ:
+            return handleCharacteristicRead(data: data, size: size)
+        case DC_IOCTL_BLE_CHARACTERISTIC_WRITE:
+            return handleCharacteristicWrite(data: data, size: size)
+        default:
+            return DC_STATUS_UNSUPPORTED
+        }
+    }
+
+    func handlePurge(direction: dc_direction_t) -> dc_status_t {
+        condition.lock()
+        if direction == DC_DIRECTION_INPUT || direction == DC_DIRECTION_ALL {
+            inboundBuffer.removeAll(keepingCapacity: true)
+        }
+        condition.unlock()
+        return DC_STATUS_SUCCESS
+    }
+
+    func handleClose() -> dc_status_t {
+        condition.lock()
+        closed = true
+        inboundBuffer.removeAll(keepingCapacity: false)
+        condition.broadcast()
+        condition.unlock()
+        session.close()
+        return DC_STATUS_SUCCESS
+    }
+
+    private func waitForBytesLocked(minimumCount: Int, timeoutMilliseconds: Int) -> Bool {
+        if minimumCount == 0 || inboundBuffer.count >= minimumCount {
+            return true
+        }
+
+        if timeoutMilliseconds == 0 || closed {
+            return false
+        }
+
+        if timeoutMilliseconds < 0 {
+            while inboundBuffer.count < minimumCount && !closed {
+                condition.wait()
+            }
+            return inboundBuffer.count >= minimumCount
+        }
+
+        let deadline = Date(timeIntervalSinceNow: TimeInterval(timeoutMilliseconds) / 1_000)
+        while inboundBuffer.count < minimumCount && !closed {
+            if !condition.wait(until: deadline) {
+                break
+            }
+        }
+        return inboundBuffer.count >= minimumCount
+    }
+
+    private func handleGetName(data: UnsafeMutableRawPointer?, size: Int) -> dc_status_t {
+        guard let data, size > 0 else {
+            return DC_STATUS_INVALIDARGS
+        }
+        guard let deviceName = session.deviceName else {
+            return DC_STATUS_UNSUPPORTED
+        }
+
+        var bytes = Array(deviceName.utf8.prefix(max(size - 1, 0)))
+        bytes.append(0)
+        data.copyMemory(from: bytes, byteCount: bytes.count)
+        return DC_STATUS_SUCCESS
+    }
+
+    private func handleCharacteristicRead(data: UnsafeMutableRawPointer?, size: Int) -> dc_status_t {
+        guard let data, size >= 16 else {
+            return DC_STATUS_INVALIDARGS
+        }
+
+        let uuid = data.loadUUID()
+        let maximumLength = size - 16
+        let result = session.readCharacteristic(
+            uuid: uuid,
+            maximumLength: maximumLength,
+            timeoutMilliseconds: readTimeoutMilliseconds
+        )
+        guard result.status == .success else {
+            return result.status.dcStatus
+        }
+        guard result.data.count <= maximumLength else {
+            return DC_STATUS_INVALIDARGS
+        }
+
+        data.advanced(by: 16).copyMemory(from: [UInt8](result.data), byteCount: result.data.count)
+        return DC_STATUS_SUCCESS
+    }
+
+    private func handleCharacteristicWrite(data: UnsafeMutableRawPointer?, size: Int) -> dc_status_t {
+        guard let data, size >= 16 else {
+            return DC_STATUS_INVALIDARGS
+        }
+
+        let uuid = data.loadUUID()
+        let payload = Data(bytes: data.advanced(by: 16), count: size - 16)
+        return session.writeCharacteristic(
+            uuid: uuid,
+            data: payload,
+            timeoutMilliseconds: readTimeoutMilliseconds
+        ).dcStatus
+    }
+}
+
+private extension BLECustomStream {
+    static let callbacks = dc_custom_cbs_t(
+        set_timeout: { userdata, timeout in
+            stream(from: userdata)?.handleSetTimeout(milliseconds: timeout) ?? DC_STATUS_INVALIDARGS
+        },
+        set_break: { _, _ in DC_STATUS_UNSUPPORTED },
+        set_dtr: { _, _ in DC_STATUS_UNSUPPORTED },
+        set_rts: { _, _ in DC_STATUS_UNSUPPORTED },
+        get_lines: { _, value in
+            value?.pointee = 0
+            return DC_STATUS_SUCCESS
+        },
+        get_available: { userdata, value in
+            value?.pointee = stream(from: userdata)?.availableByteCount ?? 0
+            return DC_STATUS_SUCCESS
+        },
+        configure: { _, _, _, _, _, _ in DC_STATUS_UNSUPPORTED },
+        poll: { userdata, timeout in
+            stream(from: userdata)?.handlePoll(timeoutMilliseconds: timeout) ?? DC_STATUS_INVALIDARGS
+        },
+        read: { userdata, data, size, actual in
+            guard let stream = stream(from: userdata), let data else {
+                actual?.pointee = 0
+                return DC_STATUS_INVALIDARGS
+            }
+
+            let result = stream.handleRead(maximumByteCount: size)
+            actual?.pointee = result.bytes.count
+            data.copyMemory(from: [UInt8](result.bytes), byteCount: result.bytes.count)
+            return result.status
+        },
+        write: { userdata, data, size, actual in
+            guard let stream = stream(from: userdata), let data else {
+                actual?.pointee = 0
+                return DC_STATUS_INVALIDARGS
+            }
+
+            let bytes = Data(bytes: data, count: size)
+            let result = stream.handleWrite(bytes)
+            actual?.pointee = result.bytesWritten
+            return result.status.dcStatus
+        },
+        ioctl: { userdata, request, data, size in
+            stream(from: userdata)?.handleIOCTL(request: request, data: data, size: size) ?? DC_STATUS_INVALIDARGS
+        },
+        flush: { _ in DC_STATUS_SUCCESS },
+        purge: { userdata, direction in
+            stream(from: userdata)?.handlePurge(direction: direction) ?? DC_STATUS_INVALIDARGS
+        },
+        sleep: { _, milliseconds in
+            Thread.sleep(forTimeInterval: TimeInterval(milliseconds) / 1_000)
+            return DC_STATUS_SUCCESS
+        },
+        close: { userdata in
+            guard let userdata else {
+                return DC_STATUS_INVALIDARGS
+            }
+
+            let unmanaged = Unmanaged<BLECustomStream>.fromOpaque(userdata)
+            let stream = unmanaged.takeUnretainedValue()
+            let status = stream.handleClose()
+            unmanaged.release()
+            return status
+        }
+    )
+
+    static func stream(from userdata: UnsafeMutableRawPointer?) -> BLECustomStream? {
+        guard let userdata else {
+            return nil
+        }
+        return Unmanaged<BLECustomStream>.fromOpaque(userdata).takeUnretainedValue()
+    }
+}
+
+private extension UnsafeMutableRawPointer {
+    func loadUUID() -> UUID {
+        let bytes = bindMemory(to: UInt8.self, capacity: 16)
+        return UUID(uuid: (
+            bytes[0], bytes[1], bytes[2], bytes[3],
+            bytes[4], bytes[5],
+            bytes[6], bytes[7],
+            bytes[8], bytes[9],
+            bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]
+        ))
+    }
+}
