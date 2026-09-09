@@ -7,7 +7,7 @@ final class CBackedDiveComputerTests: XCTestCase {
         let session = ScriptedShearwaterSession(fixture: fixture)
         let stream = BLECustomStream(session: session, readMode: .notificationPackets)
         session.stream = stream
-        let device = try await CBackedDiveComputer.open(descriptor: .shearwater(product: "Teric"), stream: stream)
+        let device = try await CBackedDiveComputer.open(descriptor: .shearwater(product: "Petrel 2"), stream: stream)
         let result = try await device.download(options: .init(limit: 1))
         XCTAssertEqual(result.deviceInfo?.serial, 0x1234ABCD)
         XCTAssertEqual(result.deviceInfo?.model, 8)

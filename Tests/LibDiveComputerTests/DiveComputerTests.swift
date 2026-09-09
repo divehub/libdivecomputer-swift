@@ -75,11 +75,11 @@ final class DiveComputerTests: XCTestCase {
 
     @MainActor
     func testDummyTransportUsesSameAppInterface() async throws {
-        let transport: any DiveComputerTransport = DummyDiveComputerTransport()
-        let discoveries = try await transport.scan(timeout: 1)
-        XCTAssertEqual(discoveries.count, 1)
-        XCTAssertTrue(discoveries[0].isDummy)
-        let device = try await transport.connect(discoveries[0], descriptor: .shearwater(product: "Teric"))
+        let configuration = DummyDiveComputerConfiguration()
+        let discovery = try configuration.discovery()
+        XCTAssertTrue(discovery.isDummy)
+        let device = DummyDiveComputerSession()
+        try await device.attach(configuration: configuration)
         let result = try await device.download()
         XCTAssertEqual(result.dives.count, 1)
         await device.close()

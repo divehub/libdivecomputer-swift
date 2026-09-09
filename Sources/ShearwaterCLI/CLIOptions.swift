@@ -70,7 +70,7 @@ struct CLIOptions {
         }
         if let invalid = seen.subtracting(allowed).sorted().first { throw DiveComputerError("\(invalid) is not valid for \(command.rawValue)") }
         if command == .download && result.dummy && result.product == nil { result.product = "Teric" }
-        if command == .download || command == .decode {
+        if command == .decode {
             guard result.product != nil else { throw DiveComputerError("--product is required; run dctool list-shearwater") }
         }
         if command == .decode && result.input == nil { throw DiveComputerError("decode requires a raw-log path") }
@@ -83,11 +83,12 @@ struct CLIOptions {
     static let usage = """
     Usage:
       shearwater-cli scan [--timeout 10] [--dummy]
-      shearwater-cli download --product <name> [--device <UUID>] [--timeout 10]
+      shearwater-cli download [--product <name>] [--device <UUID>] [--timeout 10]
                              [--limit <count>] [--fingerprint <hex>] [--output <directory>]
       shearwater-cli download --dummy [--limit <count>] [--fingerprint <hex>] [--output <directory>]
       shearwater-cli decode --product <name> <raw-log>
 
+    Product is resolved from the BLE profile; --product overrides the opening descriptor.
     Scan reports every matching device. Download requires --device if more than one is found.
     Each download creates a new subdirectory containing raw .bin files and parsed download.json.
     Fingerprints are opaque bytes printed as hex; reuse the latest fingerprint for incremental sync.

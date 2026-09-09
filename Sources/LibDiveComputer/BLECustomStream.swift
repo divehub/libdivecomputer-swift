@@ -1,14 +1,14 @@
 import Clibdivecomputer
 import Foundation
 
-public let DC_IOCTL_BLE_GET_NAME: UInt32 = 0x4000_6200
-public let DC_IOCTL_BLE_GET_PINCODE: UInt32 = 0x4000_6201
-public let DC_IOCTL_BLE_GET_ACCESSCODE: UInt32 = 0x4000_6202
-public let DC_IOCTL_BLE_SET_ACCESSCODE: UInt32 = 0x8000_6202
-public let DC_IOCTL_BLE_CHARACTERISTIC_READ: UInt32 = 0x4000_6203
-public let DC_IOCTL_BLE_CHARACTERISTIC_WRITE: UInt32 = 0x8000_6203
+let DC_IOCTL_BLE_GET_NAME: UInt32 = 0x4000_6200
+let DC_IOCTL_BLE_GET_PINCODE: UInt32 = 0x4000_6201
+let DC_IOCTL_BLE_GET_ACCESSCODE: UInt32 = 0x4000_6202
+let DC_IOCTL_BLE_SET_ACCESSCODE: UInt32 = 0x8000_6202
+let DC_IOCTL_BLE_CHARACTERISTIC_READ: UInt32 = 0x4000_6203
+let DC_IOCTL_BLE_CHARACTERISTIC_WRITE: UInt32 = 0x8000_6203
 
-public enum BLEStreamOperationStatus: Equatable, Sendable {
+enum BLEStreamOperationStatus: Equatable, Sendable {
     case success
     case timeout
     case unsupported
@@ -46,27 +46,27 @@ public enum BLEStreamOperationStatus: Equatable, Sendable {
     }
 }
 
-public struct BLEStreamWriteResult: Equatable, Sendable {
-    public var status: BLEStreamOperationStatus
-    public var bytesWritten: Int
+struct BLEStreamWriteResult: Equatable, Sendable {
+    var status: BLEStreamOperationStatus
+    var bytesWritten: Int
 
-    public init(status: BLEStreamOperationStatus, bytesWritten: Int) {
+    init(status: BLEStreamOperationStatus, bytesWritten: Int) {
         self.status = status
         self.bytesWritten = bytesWritten
     }
 }
 
-public struct BLEStreamCharacteristicReadResult: Equatable, Sendable {
-    public var status: BLEStreamOperationStatus
-    public var data: Data
+struct BLEStreamCharacteristicReadResult: Equatable, Sendable {
+    var status: BLEStreamOperationStatus
+    var data: Data
 
-    public init(status: BLEStreamOperationStatus, data: Data) {
+    init(status: BLEStreamOperationStatus, data: Data) {
         self.status = status
         self.data = data
     }
 }
 
-public protocol BLEStreamSession: AnyObject {
+protocol BLEStreamSession: AnyObject {
     var deviceName: String? { get }
 
     func write(_ data: Data, timeoutMilliseconds: Int) -> BLEStreamWriteResult
@@ -75,21 +75,21 @@ public protocol BLEStreamSession: AnyObject {
     func close()
 }
 
-public struct BLECustomStreamOpenResult {
-    public var status: dc_status_t
-    public var iostream: OpaquePointer?
+struct BLECustomStreamOpenResult {
+    var status: dc_status_t
+    var iostream: OpaquePointer?
 
-    public init(status: dc_status_t, iostream: OpaquePointer?) {
+    init(status: dc_status_t, iostream: OpaquePointer?) {
         self.status = status
         self.iostream = iostream
     }
 }
 
-public struct BLECustomStreamReadResult: Equatable {
-    public var status: dc_status_t
-    public var bytes: Data
+struct BLECustomStreamReadResult: Equatable {
+    var status: dc_status_t
+    var bytes: Data
 
-    public init(status: dc_status_t, bytes: Data) {
+    init(status: dc_status_t, bytes: Data) {
         self.status = status
         self.bytes = bytes
     }
@@ -97,12 +97,12 @@ public struct BLECustomStreamReadResult: Equatable {
 
 /// Byte streams remain available for callers that need exact-length reads.
 /// Shearwater BLE requires notification boundaries to be preserved.
-public enum BLEStreamReadMode: Sendable {
+enum BLEStreamReadMode: Sendable {
     case byteStream
     case notificationPackets
 }
 
-public final class BLECustomStream: @unchecked Sendable {
+final class BLECustomStream: @unchecked Sendable {
     private let session: BLEStreamSession
     private let condition = NSCondition()
     private var inboundBuffer = Data()
@@ -113,18 +113,18 @@ public final class BLECustomStream: @unchecked Sendable {
     private var closed = false
     private var opened = false
 
-    public init(session: BLEStreamSession, readMode: BLEStreamReadMode = .byteStream) {
+    init(session: BLEStreamSession, readMode: BLEStreamReadMode = .byteStream) {
         self.session = session
         self.readMode = readMode
     }
 
-    public var availableByteCount: Int {
+    var availableByteCount: Int {
         condition.lock()
         defer { condition.unlock() }
         return readMode == .notificationPackets ? inboundPackets.reduce(0) { $0 + $1.count } : inboundBuffer.count
     }
 
-    public func open(context: OpaquePointer?) -> BLECustomStreamOpenResult {
+    func open(context: OpaquePointer?) -> BLECustomStreamOpenResult {
         condition.lock()
         guard !opened, !closed, terminalStatus == nil else {
             condition.unlock()
@@ -142,7 +142,7 @@ public final class BLECustomStream: @unchecked Sendable {
         return BLECustomStreamOpenResult(status: status, iostream: iostream)
     }
 
-    public func receive(_ data: Data) {
+    func receive(_ data: Data) {
         guard !data.isEmpty else { return }
 
         condition.lock()
@@ -199,14 +199,14 @@ public final class BLECustomStream: @unchecked Sendable {
     }
 
     /// Wake pending C reads on disconnect or cancellation instead of timing out.
-    public func finish(status: BLEStreamOperationStatus = .noDevice) {
+    func finish(status: BLEStreamOperationStatus = .noDevice) {
         condition.lock()
         if terminalStatus == nil { terminalStatus = status.dcStatus }
         condition.broadcast()
         condition.unlock()
     }
 
-    public func cancel() {
+    func cancel() {
         finish(status: .cancelled)
         _ = handleClose()
     }

@@ -1,13 +1,26 @@
 # LibDiveComputer
 
 A Swift interface to the vendored C libdivecomputer for iOS 15+ and macOS 12+.
-Device protocols, downloads, decompression, and dive parsing stay in C. Swift owns
-CoreBluetooth, async device lifetime, app models, and simulation. This replaces
+Device protocols, downloads, decompression, and dive parsing stay in C. The host
+app owns its Bluetooth central, scanning, and connections; this package owns
+discovery rules, attached protocol sessions, Swift results, and simulation. This replaces
 the protocol/parser rewrite in `../divehub.ai/libdivecomputer-swift`.
 
 The initial connection path supports **Shearwater BLE** using its serial service.
-Other C descriptors remain available for parsing and caller-supplied custom streams.
+Other C descriptors remain available for parsing. Raw custom-stream APIs are
+available through the C library product.
 USB integration is outside this package's current scope.
+
+## Library products
+
+- **`Clibdivecomputer`** exposes the C headers and APIs through SwiftPM. `dctool`
+  uses this layer directly; the C build wiring and vendor snapshot are unchanged.
+- **`LibDiveComputer`** exposes Swift discovery rules, attached real/dummy sessions,
+  downloads, and parsed data. It neither creates a `CBCentralManager` nor owns
+  scanning or link connections. It does not re-export the C module.
+
+The CLI owns its central in the executable target. An app can share its existing
+central/scanner between this library and other BLE protocols, such as LibDNA.
 
 ## Build and test
 
@@ -40,20 +53,29 @@ swift run shearwater-cli decode --product Teric examples/divelogs/teric.bin
 
 # Real device: enable its Bluetooth transfer mode first.
 swift run shearwater-cli scan --timeout 10
-swift run shearwater-cli download --product Teric --limit 1 --output /tmp/teric-dives
+swift run shearwater-cli download --limit 1 --output /tmp/test-dives
 
 # Select a device explicitly if several are found.
-swift run shearwater-cli download --product "Perdix AI" --device <UUID-from-scan>
+swift run shearwater-cli download --device <UUID-from-scan>
 
 # After a complete download, reuse the newest fingerprint for incremental sync.
-swift run shearwater-cli download --product Teric --fingerprint <hex-from-previous-download>
+swift run shearwater-cli download --device <UUID-from-scan> --fingerprint <hex-from-previous-download>
 ```
 
-The product must match the dive computer; `dctool list-shearwater` lists C product
-names. Advertisements identify the Shearwater service, not a reliable exact model.
-Only descriptors advertising BLE support can be connected by this transport.
-`scan` waits for its timeout and returns all matches. `download` scans again and
-chooses the sole device, or the one selected by `--device`. Ctrl-C cancels and closes.
+The CLI identifies the BLE profile automatically; `--product` is an optional
+Shearwater opening-descriptor override (`dctool list-shearwater` lists names).
+Advertisements can identify a family without proving an exact model. The
+Shearwater C driver obtains the actual device model during download and the C
+parser uses that information. A `Petrel` advertisement uses the BLE-capable
+Petrel 2 opening descriptor; it does not imply a distinct exact-model detection.
+
+`scan` waits for its timeout and prints recognized devices with their support
+state. Other registered families can be recognized but currently report an
+unsupported transfer profile. `download` scans again and chooses the sole device,
+or the one selected by `--device`. Unsupported/ambiguous profiles fail before a
+connection is attempted. A renamed device exposing the distinct Shearwater
+service can use an explicit valid `--product` override; an override cannot bypass
+a conflicting or shared-service identity. Ctrl-C cancels and closes.
 
 For the Petrel 2, manually re-enter Bluetooth transfer mode before the next CLI
 connection after a connected download session. Do not assume it will remain
@@ -72,41 +94,77 @@ computer's manifest causes C to download all available dives.
 
 ## App integration
 
-Add the `LibDiveComputer` library product to your app target, then inject either
-transport through the same interface:
+Add the `LibDiveComputer` product to your app. The host central remains the sole
+owner of `CBCentralManagerDelegate`, scanning, connection timeouts, and link
+cancellation. After connecting a selected peripheral, attach its library session:
 
 ```swift
+import CoreBluetooth
+import Foundation
 import LibDiveComputer
 
 @MainActor
-func downloadDives(simulated: Bool) async throws -> DiveDownload {
-    let transport: any DiveComputerTransport = simulated
-        ? DummyDiveComputerTransport()
-        : CoreBluetoothDiveComputerTransport()
-
-    let descriptor = try DiveComputerDescriptor.shearwater(product: "Teric")
-    let devices = try await transport.scan(timeout: 10)
-    guard let discovery = devices.first else {
-        throw DiveComputerError("No dive computer found")
-    }
-    // In a multi-device app, let the user select a discovery here.
-    let device = try await transport.connect(discovery, descriptor: descriptor)
+func downloadDives(
+    from peripheral: CBPeripheral,
+    advertisement: DiveComputerAdvertisement,
+    callbackQueue: DispatchQueue
+) async throws -> DiveDownload {
+    let identification = try DiveComputerDiscoveryRules.identify(advertisement: advertisement)
+    let session = DiveComputerSession()
     do {
-        let result = try await device.download(options: .init())
-        await device.close()
+        try await session.attach(to: peripheral, identification: identification,
+                                 callbackQueue: callbackQueue)
+        let result = try await session.download()
+        await session.close()
         return result
     } catch {
-        await device.close()
+        await session.close()
         throw error
     }
 }
 ```
 
-Keep the transport while scanning and the device until `close()` completes. One
-transport manages one active connection. C work runs on a serial worker queue so
-it cannot block Bluetooth delegates or the app's main actor. Concurrent downloads
-on a device are rejected. Cancel the Swift task to interrupt a transfer; reconnect
-after cancellation. Always close after success or failure.
+The caller connects before this function and cancels the BLE link after it
+returns or throws. `callbackQueue` must be the queue used by that central's
+callbacks; it defaults to `.main` only for hosts that actually use that queue.
+The session owns the peripheral delegate and GATT protocol, not the central.
+Keep the session alive throughout the operation. For a longer-lived app session:
+
+- Subscribe to `events` (each subscriber gets its own stream and current state).
+- Wait for attachment to finish before downloading; link connection and protocol
+  readiness are separate states.
+- Forward physical link loss immediately with `session.linkDidDisconnect()`.
+- Use `detach()` for immediate teardown/cancellation; call `await close()` to
+  await resource cleanup. Idle `close()` lets C send its shutdown command before
+  closing the stream. The host still cancels the physical link.
+
+C work runs on a serial worker queue. Concurrent downloads are rejected. Cancel
+the Swift task to interrupt a transfer; the resulting session must be closed and
+reattached before further work. No automatic reconnect policy lives in the library.
+
+### Discovery and shared app scanning
+
+`DiveComputerDiscoveryRules.serviceUUIDs` provides CoreBluetooth scan filters;
+`serviceUUIDStrings` is the Foundation-only equivalent. The host's generic scanner
+preserves advertisement names, advertised/overflow service UUIDs, RSSI, service
+data, and manufacturer data, then calls `identify(advertisement:)` or
+`discovery(advertisement:)`. Repeated advertisements update the same identifier.
+These helpers never scan or connect.
+
+Identification returns profile IDs, C descriptor candidates, a safe opening
+descriptor when available, and `supported`, `unsupported`, `ambiguous`, or
+`unrecognized`. UUIDs are normalized, vendor services take precedence over generic
+UART, and firmware-update services are not scan targets. Recognition covers the
+registry in [DiveComputerDiscovery.swift](Sources/LibDiveComputer/DiveComputerDiscovery.swift);
+working transfers currently remain Shearwater only. Additional profiles need
+characteristic/framing/authentication support and their own validation.
+
+**UUID matching alone is not device identification:** DNA analyzers and Divesoft
+Freedom share FCEF. The classifier also uses C name filters and protocol-service
+evidence, keeping unresolved shared services ambiguous. Apps should use small
+profile adapters around each library's filters/helpers and share their actual
+scanner and connection implementation. App snapshots, favorites, UI state,
+persistence, and sync checkpoint policy remain in the app.
 
 For progress, call `download(options:progress:)`. The callback is `@Sendable` and
 may run off the main actor; hop to `MainActor` before updating UI. `current` and
@@ -117,15 +175,14 @@ Add `NSBluetoothAlwaysUsageDescription` to the **host app's** Info.plist. Sandbo
 macOS apps also need the Bluetooth hardware entitlement
 `com.apple.security.device.bluetooth`. The CLI embeds its own usage description;
 allow the CLI/terminal host in macOS Bluetooth privacy settings if prompted.
-The dummy transport never creates a CoreBluetooth central.
+The library and dummy sessions never create a CoreBluetooth central.
 
 ## Dummy devices and fixtures
 
 `DummyDiveComputer()` is directly usable as `any DiveComputerDevice`, including
 outside a UI. Its default single dive is the bundled Teric fixture, decoded with
 the real C parser. It supports progress, cancellation, closed-state errors,
-limits, and incremental fingerprints. The default device is explicitly named
-`Dummy Teric` during simulated discovery.
+limits, and incremental fingerprints. The app simulator labels its default device `Dummy Teric`.
 
 For more logs or another supported model, supply matching raw fixtures in
 newest-to-oldest order:
@@ -145,8 +202,27 @@ await dummy.close()
 Use `DummyDiveFixture(rawData:fingerprint:)` for your own captures. Set
 `failureAfterDives: 0` to simulate an immediate transfer failure, or a higher
 number to fail after that many completed dives. An empty fixture array simulates
-an empty computer. `DummyDiveComputerTransport(makeDevice:)` injects custom dummy
-configurations into the same discovery/connection UI.
+an empty computer.
+
+`DummyDiveComputerConfiguration` supplies simulated advertisement/RSSI values,
+initial Bluetooth availability, setup delay/error, download delay/failure, and
+optional fixtures. Hosts feed those values into their normal scanner/link
+interface. `DummyDiveComputerSession.attach(configuration:)` uses the same
+`DiveComputerSessionProviding` operations and state stream as the real session,
+without a fabricated `CBPeripheral`:
+
+```swift
+let configuration = DummyDiveComputerConfiguration()
+let discovery = try configuration.discovery()
+let session = DummyDiveComputerSession()
+try await session.attach(configuration: configuration)
+let result = try await session.download()
+await session.close()
+```
+
+The session APIs are main-actor isolated; use these examples in a main-actor async
+context. Host simulators control scan timing and link events, including forwarding
+simulated disconnections with `linkDidDisconnect()`.
 
 The simulator exercises app behavior and C parsing. A separate scripted BLE
 session in the tests exercises the real C driver, including SLIP/BLE packets,
@@ -168,13 +244,15 @@ fractions are **0...1**. Tank indices match the parser's tank array. Dates retai
 wall-clock components and an optional UTC offset; unknown time zones are not
 silently converted to UTC. Unexposed C fields remain recoverable from `rawData`.
 
-If an app already owns BLE discovery, it can use `BLECustomStream` and
-`CBackedDiveComputer.open(descriptor:stream:)` directly. Use `.notificationPackets`
-for Shearwater; `.byteStream` preserves the original exact-length stream behavior.
-Deliver one `receive` call per notification and call `finish` on disconnect.
-The C device owns and closes the stream. A `BLEStreamSession` implementation must
-serialize its protocol operations and allow `close` to wake pending operations
-from another thread. Authentication IOCTLs remain unsupported.
+## API migration
+
+The previous `CoreBluetoothDiveComputerTransport`, `DiveComputerTransport`, and
+`DummyDiveComputerTransport` APIs have been retired. Use host-owned scanning and
+connections plus `DiveComputerSession` / `DummyDiveComputerSession` instead.
+`BLECustomStream`, `CoreBluetoothPeripheralSession`, and `CBackedDiveComputer` are
+now implementation details. Raw C clients explicitly import `Clibdivecomputer`;
+Swift apps import only `LibDiveComputer`. Authentication IOCTLs and USB integration
+are outside the current high-level transport support.
 
 ## Repository layout
 
@@ -189,18 +267,21 @@ from another thread. Authentication IOCTLs remain unsupported.
 
 ## Validation status
 
-The macOS build, 22 offline tests, dummy CLI scan/download/incremental sync,
-byte-identical exports, a Swift 6 consuming package, and the iOS Simulator library
-build pass.
+The two-layer implementation passed 34 package tests, dummy CLI full/limited/
+incremental exports, independent C and Swift 6 consumers, and an iOS 15 simulator
+library build. DivePlanner passed 112 app tests plus focused native simulator
+workflows. Current results and remaining hardware checks are recorded in
+[docs/task.md](docs/task.md).
 
-Physical validation on a **Shearwater Petrel 2 (firmware 97)** passed on
-2026-09-09: BLE discovery, connection, notification setup, a one-dive C-backed
-download, parsing, export, and session closure. The 26,368-byte downloaded log
-contained 627 samples and three gas mixes; independent `dctool` decoding matched
-the Swift summary. Raw file and JSON bytes were identical. No C or Swift binding
-changes were needed during this hardware check.
+Physical validation of the refactored CLI/attached-session path on a
+**Shearwater Petrel 2 (firmware 97)** passed on 2026-09-09: automatic discovery,
+connection, notification setup, a complete C-backed download, parsing, export,
+and session closure. All 14 logs (253,696 raw bytes; 5,816 samples) matched their
+JSON bytes and independent `dctool` summaries. A separately prepared incremental
+run using checkpoint `6A9D3EDE` returned zero new logs as expected. No C or
+build-wiring changes were needed. See [hardware evidence](docs/testing/petrel2-hardware.md).
 
-Full-history/incremental transfers and interruption behavior still need hardware
-validation. Other Shearwater BLE models remain unverified on physical devices.
+Incremental transfers containing new logs, interruption behavior, and
+DivePlanner's physical host path still need hardware validation. Other Shearwater BLE models remain unverified on physical devices.
 On unexpected characteristic layouts, the transport reports discovered
 UUIDs/properties and fails instead of choosing an ambiguous role.

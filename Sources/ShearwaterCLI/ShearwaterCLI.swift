@@ -43,20 +43,21 @@ struct ShearwaterCLI {
         if let descriptor, !options.dummy, !descriptor.supportsBLE {
             throw DiveComputerError("The selected product does not support BLE in the C library")
         }
-        let transport: any DiveComputerTransport
-        if options.dummy { transport = DummyDiveComputerTransport() }
+        let transport: any CLITransport
+        if options.dummy { transport = CLIDummyTransport() }
         else {
             #if canImport(CoreBluetooth)
-            transport = CoreBluetoothDiveComputerTransport()
+            transport = CLIBluetoothTransport()
             #else
             throw DiveComputerError("Bluetooth requires macOS or iOS. Use --dummy for offline testing.")
             #endif
         }
-        print(options.dummy ? "Scanning dummy devices..." : "Scanning Shearwater BLE devices for \(options.timeout)s...")
+        defer { transport.disconnect() }
+        print(options.dummy ? "Scanning dummy devices..." : "Scanning dive-computer BLE devices for \(options.timeout)s...")
         let discoveries = try await transport.scan(timeout: options.timeout)
-        for discovery in discoveries { print("\(discovery.id.uuidString)  \(discovery.name)  RSSI=\(discovery.rssi)\(discovery.isDummy ? "  [dummy]" : "")") }
+        for discovery in discoveries { print("\(discovery.id.uuidString)  \(discovery.name)  RSSI=\(discovery.rssi)\(discovery.isDummy ? "  [dummy]" : "")  [\(discovery.identification.state.rawValue)]") }
         if options.command == .scan {
-            if discoveries.isEmpty { print("No Shearwater devices found.") }
+            if discoveries.isEmpty { print("No dive computers found.") }
             return
         }
         let selected: DiveComputerDiscovery
@@ -65,12 +66,13 @@ struct ShearwaterCLI {
             selected = found
         } else {
             guard discoveries.count == 1, let found = discoveries.first else {
-                throw DiveComputerError(discoveries.isEmpty ? "No Shearwater devices found. Enable the dive computer's Bluetooth transfer mode and scan again." : "Multiple devices found; select one with --device <UUID>")
+                throw DiveComputerError(discoveries.isEmpty ? "No dive computers found. Enable the dive computer's Bluetooth transfer mode and scan again." : "Multiple devices found; select one with --device <UUID>")
             }
             selected = found
         }
-        print("Connecting to \(selected.name) as \(descriptor!.product)...")
-        let device = try await transport.connect(selected, descriptor: descriptor!)
+        let resolved = try selected.identification.resolve(descriptorOverride: descriptor)
+        print("Connecting to \(selected.name) using \(resolved.product)...")
+        let device = try await transport.connect(selected, descriptor: descriptor)
         let download: DiveDownload
         do {
             download = try await device.download(options: .init(fingerprint: options.fingerprint, limit: options.limit), progress: {

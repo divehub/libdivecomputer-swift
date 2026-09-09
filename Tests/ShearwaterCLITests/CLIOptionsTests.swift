@@ -9,9 +9,13 @@ final class CLIOptionsTests: XCTestCase {
         XCTAssertEqual(options.limit, 1)
     }
 
+    func testRealDownloadResolvesProductAfterDiscovery() throws {
+        XCTAssertNil(try CLIOptions.parse(["download"]).product)
+    }
+
     func testInvalidArgumentsFailBeforeBluetooth() {
         let cases = [
-            ["download"], ["download", "--product"], ["scan", "--product", "Teric"],
+            ["decode"], ["download", "--product"], ["scan", "--product", "Teric"],
             ["scan", "--timeout", "nan"], ["scan", "--timeout", "0"], ["scan", "--timeout", "-1"],
             ["download", "--dummy", "--limit", "0"], ["download", "--dummy", "--fingerprint", "ABC"],
             ["download", "--dummy", "--fingerprint", "GG"], ["download", "--dummy", "--device", "wrong"],

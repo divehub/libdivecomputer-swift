@@ -2,14 +2,20 @@ import Foundation
 import Clibdivecomputer
 
 public struct DiveComputerError: Error, LocalizedError, Sendable, Equatable {
+    public enum Code: String, Sendable, Codable {
+        case invalidArgument, busy, ambiguousDevice, unsupportedProfile, disconnected
+        case setupTimeout, notReady, protocolFailure, cancelled, other
+    }
+    public let code: Code
     public let message: String
-    public init(_ message: String) { self.message = message }
+    public init(_ message: String) { self.code = .other; self.message = message }
+    public init(_ code: Code, _ message: String) { self.code = code; self.message = message }
     public var errorDescription: String? { message }
 }
 
 func checkDC(_ status: dc_status_t, _ operation: String) throws {
     guard status == DC_STATUS_SUCCESS else {
-        throw DiveComputerError("\(operation): \(dcStatusDescription(status)) (\(status.rawValue))")
+        throw DiveComputerError(status == DC_STATUS_NODEVICE ? .disconnected : .protocolFailure, "\(operation): \(dcStatusDescription(status)) (\(status.rawValue))")
     }
 }
 

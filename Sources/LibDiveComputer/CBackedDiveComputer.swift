@@ -3,8 +3,8 @@ import Clibdivecomputer
 
 /// Owns the C context/device/stream and serializes their use off the Bluetooth
 /// callback queue. Closing or cancelling a transfer makes this connection unusable.
-public final class CBackedDiveComputer: DiveComputerDevice, @unchecked Sendable {
-    public let descriptor: DiveComputerDescriptor
+final class CBackedDiveComputer: DiveComputerDevice, @unchecked Sendable {
+    let descriptor: DiveComputerDescriptor
     private let queue = DispatchQueue(label: "LibDiveComputer.device")
     private let stream: BLECustomStream
     private let onClose: @Sendable () -> Void
@@ -24,7 +24,7 @@ public final class CBackedDiveComputer: DiveComputerDevice, @unchecked Sendable 
     }
 
     /// Takes ownership of the supplied stream, including on failure.
-    public static func open(descriptor: DiveComputerDescriptor, stream: BLECustomStream,
+    static func open(descriptor: DiveComputerDescriptor, stream: BLECustomStream,
                             onClose: @escaping @Sendable () -> Void = {}) async throws -> CBackedDiveComputer {
         let result = CBackedDiveComputer(descriptor: descriptor, stream: stream, onClose: onClose)
         do {
@@ -50,7 +50,7 @@ public final class CBackedDiveComputer: DiveComputerDevice, @unchecked Sendable 
         }
     }
 
-    public func download(options: DiveDownloadOptions = .init(),
+    func download(options: DiveDownloadOptions = .init(),
                          progress: (@Sendable (DiveDownloadProgress) -> Void)? = nil) async throws -> DiveDownload {
         try options.validate()
         let cancellation = try beginDownload()
@@ -111,7 +111,7 @@ public final class CBackedDiveComputer: DiveComputerDevice, @unchecked Sendable 
         }, onCancel: { cancellation.cancel() })
     }
 
-    public func close() async {
+    func close() async {
         let cancellation = markClosed()
         cancellation?.cancel()
         _ = try? await perform { self.closeHandles() }

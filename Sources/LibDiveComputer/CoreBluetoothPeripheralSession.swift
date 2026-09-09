@@ -2,17 +2,17 @@
 import CoreBluetooth
 import Foundation
 
-public struct CoreBluetoothStreamCharacteristics {
-    public var inboundCharacteristic: CBCharacteristic
-    public var writeCharacteristic: CBCharacteristic
+struct CoreBluetoothStreamCharacteristics {
+    var inboundCharacteristic: CBCharacteristic
+    var writeCharacteristic: CBCharacteristic
 
-    public init(inboundCharacteristic: CBCharacteristic, writeCharacteristic: CBCharacteristic) {
+    init(inboundCharacteristic: CBCharacteristic, writeCharacteristic: CBCharacteristic) {
         self.inboundCharacteristic = inboundCharacteristic
         self.writeCharacteristic = writeCharacteristic
     }
 }
 
-public extension BLECustomStream {
+extension BLECustomStream {
     /// The peripheral's central must deliver callbacks on callbackQueue. Use
     /// notificationPackets for Shearwater; other callers retain byte-stream mode.
     convenience init(peripheral: CBPeripheral, characteristics: CoreBluetoothStreamCharacteristics,
@@ -28,8 +28,8 @@ public extension BLECustomStream {
 
 /// Synchronous bridge for C worker threads. All CoreBluetooth access is dispatched
 /// to the central's callback queue; never invoke blocking methods on that queue.
-public final class CoreBluetoothPeripheralSession: NSObject, BLEStreamSession, CBPeripheralDelegate, @unchecked Sendable {
-    public let deviceName: String?
+final class CoreBluetoothPeripheralSession: NSObject, BLEStreamSession, CBPeripheralDelegate, @unchecked Sendable {
+    let deviceName: String?
     private let peripheral: CBPeripheral
     private let characteristics: CoreBluetoothStreamCharacteristics
     private let callbackQueue: DispatchQueue
@@ -46,7 +46,7 @@ public final class CoreBluetoothPeripheralSession: NSObject, BLEStreamSession, C
     private var waitingWrite: (Data, CBCharacteristic)?
     private var closed = false
 
-    public init(peripheral: CBPeripheral, characteristics: CoreBluetoothStreamCharacteristics,
+    init(peripheral: CBPeripheral, characteristics: CoreBluetoothStreamCharacteristics,
                 callbackQueue: DispatchQueue = .main,
                 receivedDataHandler: @escaping (Data) -> Void,
                 failureHandler: @escaping (BLEStreamOperationStatus) -> Void = { _ in }) {
@@ -76,7 +76,7 @@ public final class CoreBluetoothPeripheralSession: NSObject, BLEStreamSession, C
         }
     }
 
-    public func waitUntilReady(timeoutMilliseconds: Int = 10_000) async throws {
+    func waitUntilReady(timeoutMilliseconds: Int = 10_000) async throws {
         try await withTaskCancellationHandler(operation: {
             let status: BLEStreamOperationStatus = await withCheckedContinuation { continuation in
                 DispatchQueue.global().async { [self] in
@@ -92,7 +92,7 @@ public final class CoreBluetoothPeripheralSession: NSObject, BLEStreamSession, C
         }, onCancel: { self.close() })
     }
 
-    public func write(_ data: Data, timeoutMilliseconds: Int) -> BLEStreamWriteResult {
+    func write(_ data: Data, timeoutMilliseconds: Int) -> BLEStreamWriteResult {
         let status = write(data, characteristic: characteristics.writeCharacteristic, timeoutMilliseconds: timeoutMilliseconds)
         return .init(status: status, bytesWritten: status == .success ? data.count : 0)
     }
@@ -136,7 +136,7 @@ public final class CoreBluetoothPeripheralSession: NSObject, BLEStreamSession, C
         return status
     }
 
-    public func readCharacteristic(uuid: UUID, maximumLength: Int, timeoutMilliseconds: Int) -> BLEStreamCharacteristicReadResult {
+    func readCharacteristic(uuid: UUID, maximumLength: Int, timeoutMilliseconds: Int) -> BLEStreamCharacteristicReadResult {
         guard !Thread.isMainThread, DispatchQueue.getSpecific(key: callbackQueueKey) == nil, maximumLength >= 0 else { return .init(status: .invalidArguments, data: Data()) }
         condition.lock()
         guard !closed else { condition.unlock(); return .init(status: .noDevice, data: Data()) }
@@ -161,7 +161,7 @@ public final class CoreBluetoothPeripheralSession: NSObject, BLEStreamSession, C
         return result
     }
 
-    public func writeCharacteristic(uuid: UUID, data: Data, timeoutMilliseconds: Int) -> BLEStreamOperationStatus {
+    func writeCharacteristic(uuid: UUID, data: Data, timeoutMilliseconds: Int) -> BLEStreamOperationStatus {
         guard !Thread.isMainThread, DispatchQueue.getSpecific(key: callbackQueueKey) == nil else { return .invalidArguments }
         // Synchronous lookup is safe only from a C worker, never the callback queue.
         let found = callbackQueue.sync { characteristic(for: uuid) }
@@ -169,7 +169,7 @@ public final class CoreBluetoothPeripheralSession: NSObject, BLEStreamSession, C
         return write(data, characteristic: found, timeoutMilliseconds: timeoutMilliseconds)
     }
 
-    public func close() {
+    func close() {
         condition.lock()
         let wasClosed = closed
         closed = true
@@ -185,12 +185,12 @@ public final class CoreBluetoothPeripheralSession: NSObject, BLEStreamSession, C
         }
     }
 
-    public func disconnect(status: BLEStreamOperationStatus = .noDevice) {
+    func disconnect(status: BLEStreamOperationStatus = .noDevice) {
         failureHandler(status)
         close()
     }
 
-    public func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
+    func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
         guard characteristic === characteristics.inboundCharacteristic else { return }
         condition.lock()
         readyStatus = error == nil && characteristic.isNotifying ? .success : .io
@@ -199,7 +199,7 @@ public final class CoreBluetoothPeripheralSession: NSObject, BLEStreamSession, C
         if error != nil || !characteristic.isNotifying { disconnect(status: .io) }
     }
 
-    public func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
+    func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
         if characteristic === characteristics.inboundCharacteristic {
             if error != nil { disconnect(status: .io); return }
             if let data = characteristic.value { receivedDataHandler(data) }
@@ -212,7 +212,7 @@ public final class CoreBluetoothPeripheralSession: NSObject, BLEStreamSession, C
         condition.unlock()
     }
 
-    public func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
+    func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
         condition.lock()
         if pendingWriteUUID == characteristic.uuid {
             pendingWriteStatus = error == nil ? .success : .io
@@ -221,7 +221,7 @@ public final class CoreBluetoothPeripheralSession: NSObject, BLEStreamSession, C
         condition.unlock()
     }
 
-    public func peripheralIsReady(toSendWriteWithoutResponse peripheral: CBPeripheral) {
+    func peripheralIsReady(toSendWriteWithoutResponse peripheral: CBPeripheral) {
         condition.lock()
         defer { condition.unlock() }
         guard !closed, let (data, characteristic) = waitingWrite, peripheral.canSendWriteWithoutResponse else { return }
