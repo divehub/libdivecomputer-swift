@@ -11,6 +11,7 @@ final class DiveComputerTests: XCTestCase {
         XCTAssertEqual(dive.rawData, fixture.rawData)
         XCTAssertEqual(dive.fingerprint, fixture.fingerprint)
         XCTAssertEqual(dive.durationSeconds, 5449)
+        XCTAssertEqual(dive.mode, .openCircuit)
         XCTAssertEqual(try XCTUnwrap(dive.maxDepthMeters), 15.8, accuracy: 0.001)
         XCTAssertEqual(dive.dateTime?.timezoneOffsetSeconds, 32400)
         XCTAssertEqual(dive.dateTime?.hour, 11)
@@ -22,6 +23,16 @@ final class DiveComputerTests: XCTestCase {
         XCTAssertEqual(dive.tanks[1].endPressureBar, 66.05, accuracy: 0.02)
         XCTAssertEqual(Set(dive.samples.flatMap(\.pressures).map(\.tankIndex)), [0, 1])
         XCTAssertEqual(try JSONDecoder().decode(DiveLog.self, from: JSONEncoder().encode(dive)), dive)
+    }
+
+    func testOldJSONWithoutModeStillDecodes() throws {
+        let fixture = try DummyDiveFixture.bundledTeric()
+        var dive = try DiveLogParser.parse(data: fixture.rawData, descriptor: .shearwater(product: "Teric"))
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(dive)) as? [String: Any])
+        object.removeValue(forKey: "mode")
+        let decoded = try JSONDecoder().decode(DiveLog.self, from: JSONSerialization.data(withJSONObject: object))
+        dive.mode = nil
+        XCTAssertEqual(decoded, dive)
     }
 
     func testMalformedLogAndFingerprintAreRejected() throws {
@@ -38,6 +49,7 @@ final class DiveComputerTests: XCTestCase {
         let device = try DummyDiveComputer(fixtures: fixtures, delayMilliseconds: 0)
         let progress = ProgressRecorder()
         let first = try await device.download(options: .init(limit: 2), progress: { progress.record($0) })
+        XCTAssertEqual(first.dives.first?.mode, .openCircuit)
         XCTAssertEqual(first.dives.map(\.fingerprint), fixtures.prefix(2).map(\.fingerprint))
         XCTAssertEqual(first.latestFingerprint, fixtures[0].fingerprint)
         XCTAssertEqual(progress.values.last?.downloadedDives, 2)

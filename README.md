@@ -244,12 +244,14 @@ separate manifest/selected-log protocol. Device information arrives during the
 C download and is included in its result. No live telemetry or device settings
 API is implemented.
 
-Models expose raw data, opaque fingerprints, date/time, duration, depth, gases,
+Models expose raw data, opaque fingerprints, date/time, optional C-reported dive mode, duration, depth, gases,
 tanks, and time-series depth/temperature/pressure/decompression values. Sample
 timestamps are **milliseconds**, depths **meters**, pressures **bar**, and gas
 fractions are **0...1**. Tank indices match the parser's tank array. Dates retain
 wall-clock components and an optional UTC offset; unknown time zones are not
-silently converted to UTC. Unexposed C fields remain recoverable from `rawData`.
+silently converted to UTC. Unexposed C fields remain recoverable from `rawData`. The optional dive mode
+remains nil when unavailable, and older JSON without it still decodes; see
+[mode compatibility and validation](docs/testing/dive-mode.md).
 
 ## API migration
 

@@ -51,7 +51,22 @@ public enum DiveLogParser {
             durationSeconds: field(parser, DC_FIELD_DIVETIME, initial: UInt32(0)),
             maxDepthMeters: field(parser, DC_FIELD_MAXDEPTH, initial: Double(0)),
             averageDepthMeters: field(parser, DC_FIELD_AVGDEPTH, initial: Double(0)),
-            gasMixes: gases, tanks: tanks, samples: collector.samples)
+            gasMixes: gases, tanks: tanks, samples: collector.samples, mode: mode(parser))
+    }
+
+    private static func mode(_ parser: OpaquePointer?) throws -> DiveMode? {
+        var value = DC_DIVEMODE_OC
+        let status = dc_parser_get_field(parser, DC_FIELD_DIVEMODE, 0, &value)
+        if status == DC_STATUS_UNSUPPORTED { return nil }
+        try checkDC(status, "Parse dive mode")
+        switch value {
+        case DC_DIVEMODE_FREEDIVE: return .freedive
+        case DC_DIVEMODE_GAUGE: return .gauge
+        case DC_DIVEMODE_OC: return .openCircuit
+        case DC_DIVEMODE_CCR: return .closedCircuit
+        case DC_DIVEMODE_SCR: return .semiClosed
+        default: return nil
+        }
     }
 
     private static func field(_ parser: OpaquePointer?, _ field: dc_field_type_t, initial: UInt32) throws -> UInt32? {

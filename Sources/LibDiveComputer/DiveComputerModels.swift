@@ -143,6 +143,10 @@ public struct DiveSample: Codable, Equatable, Sendable {
     public var timeToSurfaceSeconds: UInt32?
 }
 
+public enum DiveMode: String, Codable, Equatable, Sendable {
+    case freedive, gauge, openCircuit, closedCircuit, semiClosed
+}
+
 public struct DiveLog: Codable, Equatable, Sendable {
     /// Opaque bytes supplied by the C download callback; persist for incremental sync.
     public var fingerprint: Data
@@ -154,6 +158,8 @@ public struct DiveLog: Codable, Equatable, Sendable {
     public var gasMixes: [DiveGasMix]
     public var tanks: [DiveTank]
     public var samples: [DiveSample]
+    /// Nil when the C parser does not report a mode. Older JSON remains decodable.
+    public var mode: DiveMode? = nil
 }
 
 public struct DiveComputerInfo: Codable, Equatable, Sendable {

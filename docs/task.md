@@ -1,6 +1,6 @@
 # Current Slice
 
-Petrel shutdown fix physically verified: the full download with updated upstream returned all 14 dives exactly as before, matching independent C decode, and the user confirmed clean exit without DISCONNECT. See [shutdown evidence](testing/petrel2-shutdown.md).
+Exposed the C parser's optional dive mode for DivePlanner's persistent logbook and statistics, with real/dummy parser parity and backward-compatible JSON. Build and all 41 tests pass; the C submodule and verified Petrel shutdown path are unchanged. See [verification](testing/dive-mode.md).
 
 # Status
 
@@ -15,7 +15,7 @@ COMPLETE
 # Handoff
 
 - Submodule/header maintenance and validation: [upstream.md](upstream.md); API ownership: [README.md](../README.md).
-- Shutdown verification: 40 package tests, 114 app tests, and three native iOS simulator dive-computer tests pass. One user-prepared physical full download with `2a3711b` also passes; the consumed Bluetooth session must not be reused.
+- Prior shutdown verification: 40 package tests, 114 app tests, and three native iOS simulator dive-computer tests passed. One user-prepared physical full download with `2a3711b` also passed; the consumed Bluetooth session must not be reused.
 - The user confirmed "Exited cleanly—no DISCONNECT" after this run. The app's own physical central path and other devices remain outside this check.
 - The C sources are unmodified upstream. Wrapper-owned header links/version header keep both public products usable without Autoconf or build-time generation.
 - Latest upstream reads Shearwater model ID directly and changes BLE framing/limits. The scripted test follows the new request; Perdix 3 remains outside the supported V1 transfer profile.

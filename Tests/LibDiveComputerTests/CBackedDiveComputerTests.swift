@@ -31,6 +31,7 @@ final class CBackedDiveComputerTests: XCTestCase {
         XCTAssertEqual(result.dives.first?.rawData, fixture.rawData)
         XCTAssertEqual(result.dives.first?.fingerprint, fixture.fingerprint)
         XCTAssertEqual(result.dives.first?.samples.count, 557)
+        XCTAssertEqual(result.dives.first?.mode, .openCircuit)
         // C checks the fingerprint against the manifest, before requesting dive data.
         let incremental = try await device.download(options: .init(fingerprint: fixture.fingerprint))
         XCTAssertTrue(incremental.dives.isEmpty)
