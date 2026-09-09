@@ -1,5 +1,10 @@
 # Petrel 2 hardware verification
 
+These physical results used upstream `9f114e9`. The later submodule update to
+`2a3711b` passed offline re-decoding of these logs, but its changed Shearwater
+wire protocol still needs a new user-prepared hardware run. See
+[upstream validation](../upstream.md).
+
 2026-09-09. Physical Shearwater Petrel 2, firmware 97, reported C model 3.
 These runs exercise the refactored host-owned central and attached library
 session through the macOS CLI. The user manually re-entered Bluetooth transfer

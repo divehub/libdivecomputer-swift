@@ -114,7 +114,7 @@ public enum DiveComputerDiscoveryRules {
         .init("divesoft", ["FCEF"], [DC_FAMILY_DIVESOFT_FREEDOM], requiresName: true),
         .init("halcyon", ["00000001-8C3B-4F2C-A59E-8C08224F3253"], [DC_FAMILY_HALCYON_SYMBIOS]),
         .init("seac", ["84968FFE-D26D-478A-B953-5010BCF58BCA"], [DC_FAMILY_SEAC_SCREEN]),
-        .init("shearwater-perdix3", ["1AA44039-1667-4B29-87CC-DFECAAF31D97"], []),
+        .init("shearwater-perdix3", ["1AA44039-1667-4B29-87CC-DFECAAF31D97"], [DC_FAMILY_SHEARWATER_PETREL]),
         .init("suunto-nautic", ["61353090-8231-49CC-B57A-886370740041"], []),
         .init("nordic-uart", ["6E400001-B5A3-F393-E0A9-E50E24DCCA9E"], [], requiresName: true),
     ]
@@ -164,7 +164,14 @@ public enum DiveComputerDiscoveryRules {
         var retained: [Profile] = []
         var requiresShearwaterOverride = false
         for profile in matched {
-            let familyCandidates = catalog.filter { profile.families.contains($0.family) }
+            let familyCandidates = catalog.filter {
+                guard profile.families.contains($0.family) else { return false }
+                // Perdix 3 selects upstream's V2 framing and uses a different
+                // BLE service. Never offer it as an override on the V1 profile.
+                if profile.id == "shearwater" { return $0.product != "Perdix 3" }
+                if profile.id == "shearwater-perdix3" { return $0.product == "Perdix 3" }
+                return true
+            }
             var possible = familyCandidates
             if let name, !name.isEmpty {
                 possible = try possible.filter { try $0.matchesBLEName(name) }
@@ -194,7 +201,7 @@ public enum DiveComputerDiscoveryRules {
             if requiresShearwaterOverride {
                 return .init(state: .ambiguous, profileIDs: ids, candidates: unique, openingDescriptor: nil)
             }
-            // The Petrel C driver ignores the opening model and obtains the actual
+            // These descriptors share V1 framing. The C driver obtains the actual
             // model during foreach; dc_parser_new uses that device information.
             // Prefer an exact label for diagnostics, otherwise use its baseline.
             let exact = unique.first { $0.product.caseInsensitiveCompare(name ?? "") == .orderedSame }

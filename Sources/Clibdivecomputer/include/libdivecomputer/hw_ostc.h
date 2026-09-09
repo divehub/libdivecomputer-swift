@@ -1,0 +1,1 @@
+../../../../libdivecomputer/include/libdivecomputer/hw_ostc.h

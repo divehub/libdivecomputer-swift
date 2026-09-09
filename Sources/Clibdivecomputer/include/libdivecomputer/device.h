@@ -1,0 +1,1 @@
+../../../../libdivecomputer/include/libdivecomputer/device.h

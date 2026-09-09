@@ -11,7 +11,7 @@ Guidance for AI agents working in this repository.
 - Keep behavior stable unless the task explicitly asks for a behavior change.
 - Prefer focused changes in the folder that owns the behavior.
 - Preserve the existing Swift Package and C shim style. Add or adjust tests near the behavior being changed when tests exist.
-- Treat `libdivecomputer/` as vendored upstream code. Avoid broad upstream edits; prefer wrapper, shim, or build integration changes unless the task requires patching upstream C sources.
+- Treat `libdivecomputer/` as an upstream Git submodule. Keep it clean; prefer wrapper or build integration changes unless the task requires patching upstream C sources. Follow `docs/upstream.md` when updating its pin.
 - Keep the first integration path scoped to BLE/custom-stream support. Do not add USB support unless the user explicitly asks for it.
 
 ## Task State
@@ -32,5 +32,6 @@ Durable project memories live in `docs/memories/` when that directory exists. Re
 
 - Run `swift build` for Swift package, module-map, shim, C build-setting, or wrapper API changes.
 - Run `swift test` when tests exist or when adding tests.
+- Run `python3 scripts/update-c-headers.py --check` when changing the upstream pin or C header integration.
 - For changes that touch vendored libdivecomputer C sources, also run the narrowest compile or package build that exercises those files and explain any unsupported platform paths.
 - If generated or build output changes are intentional, explain why and include only files that belong in source control.

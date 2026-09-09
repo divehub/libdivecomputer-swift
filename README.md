@@ -1,6 +1,6 @@
 # LibDiveComputer
 
-A Swift interface to the vendored C libdivecomputer for iOS 15+ and macOS 12+.
+A Swift interface to the upstream C libdivecomputer for iOS 15+ and macOS 12+.
 Device protocols, downloads, decompression, and dive parsing stay in C. The host
 app owns its Bluetooth central, scanning, and connections; this package owns
 discovery rules, attached protocol sessions, Swift results, and simulation. This replaces
@@ -14,7 +14,7 @@ USB integration is outside this package's current scope.
 ## Library products
 
 - **`Clibdivecomputer`** exposes the C headers and APIs through SwiftPM. `dctool`
-  uses this layer directly; the C build wiring and vendor snapshot are unchanged.
+  uses this layer directly; upstream C sources are compiled without local patches.
 - **`LibDiveComputer`** exposes Swift discovery rules, attached real/dummy sessions,
   downloads, and parsed data. It neither creates a `CBCentralManager` nor owns
   scanning or link connections. It does not re-export the C module.
@@ -24,23 +24,28 @@ central/scanner between this library and other BLE protocols, such as LibDNA.
 
 ## Build and test
 
-The C sources are committed as a vendored snapshot of upstream
-`libdivecomputer/libdivecomputer` at commit
-`9f114e9ac1afa5dc45b0b687ffcbe00bddf2ca55`. A normal clone includes them.
-The generated `libdivecomputer/include/libdivecomputer/version.h` is also
-tracked because SwiftPM does not run upstream Autoconf. It matches the
-`0.10.0-devel` values in the pinned `configure.ac`; regenerate it from
-`version.h.in` when updating the vendor snapshot.
+`libdivecomputer/` is a Git submodule pinned to upstream commit
+`2a3711b2d113b92827de55515e4e46b34214df60` (2026-09-03), the latest default-branch
+commit checked on 2026-09-09. Its development version is `0.10.0-devel`.
+
+Clone with `git clone --recurse-submodules`, or initialize an existing checkout
+as shown below. SwiftPM initializes submodules for Git package dependencies;
+local path dependencies require the developer's checkout to be initialized.
+The wrapper tracks public header links and generated `version.h` under
+`Sources/Clibdivecomputer/include/`, leaving the submodule clean. See
+[upstream maintenance](docs/upstream.md) for updates and header generation.
 
 ```sh
+git submodule update --init --recursive
+python3 scripts/update-c-headers.py --check
 swift build
 swift test
 swift run dctool list-shearwater
 swift run dctool decode-shearwater --product Teric examples/divelogs/teric.bin
 ```
 
-`dctool` remains the existing direct-C descriptor/parser smoke test. The C target,
-module map, shim, and vendored sources have not been changed by the BLE integration.
+`dctool` remains the direct-C descriptor/parser smoke test. SwiftPM builds the
+submodule's C sources and exports the wrapper's public include directory.
 The existing C debug build can report `DEBUG` macro-redefinition warnings.
 
 ## CLI
@@ -256,7 +261,9 @@ are outside the current high-level transport support.
 
 ## Repository layout
 
-- `libdivecomputer/`: vendored C implementation and existing shim/module map.
+- `libdivecomputer/`: pinned, unmodified upstream C submodule.
+- `Sources/Clibdivecomputer/include/`: public header links and generated version header.
+- `scripts/update-c-headers.py`: refresh/check the public header integration after upstream updates.
 - `Sources/LibDiveComputer/`: Swift stream, C device/parser wrappers, Bluetooth, and dummy device.
 - `Sources/dctool/`: original direct-C parser diagnostic.
 - `Sources/ShearwaterCLI/`: scan/download/decode CLI.
@@ -266,6 +273,11 @@ are outside the current high-level transport support.
 - `docs/task.md`: current work handoff and hardware-validation next steps.
 
 ## Validation status
+
+The submodule conversion and update to `2a3711b` are tracked in
+[upstream maintenance](docs/upstream.md). The physical results below used the
+earlier `9f114e9` snapshot; the new upstream Shearwater protocol changes require
+a separately prepared physical regression check.
 
 The two-layer implementation passed 34 package tests, dummy CLI full/limited/
 incremental exports, independent C and Swift 6 consumers, and an iOS 15 simulator

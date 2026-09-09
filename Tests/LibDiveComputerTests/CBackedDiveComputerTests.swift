@@ -143,7 +143,7 @@ private final class ScriptedShearwaterSession: BLEStreamSession {
             switch (request[1], request[2]) {
             case (0x80, 0x10): payload = Array("1234ABCD".utf8)
             case (0x80, 0x11): payload = Array("100".utf8)
-            case (0x80, 0x50): payload = [0x0F, 0x0F]
+            case (0x80, 0x60): payload = [8] // Current upstream reads the Teric model directly.
             case (0x80, 0x21): payload = [0, 0x80, 0, 0, 0, 0, 0, 0, 0]
             default: payload = []; unexpectedRequests.append(Data(request).hexString)
             }

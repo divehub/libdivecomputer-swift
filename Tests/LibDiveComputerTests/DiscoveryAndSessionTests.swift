@@ -51,7 +51,13 @@ final class DiscoveryAndSessionTests: XCTestCase {
         XCTAssertThrowsError(try result.resolve(descriptorOverride: .shearwater(product: "Predator")))
         XCTAssertEqual(
             try identify(nil, [ShearwaterBLE.serviceUUID.uuidString]).resolve().product, "Petrel 2")
-        XCTAssertEqual(try identify("Perdix 3", ["1AA44039-1667-4B29-87CC-DFECAAF31D97"]).state, .unsupported)
+        let perdix3 = try DiveComputerDescriptor.shearwater(product: "Perdix 3")
+        XCTAssertFalse(result.candidates.contains(perdix3))
+        XCTAssertThrowsError(try result.resolve(descriptorOverride: perdix3))
+        let v2 = try identify("Perdix 3", ["1AA44039-1667-4B29-87CC-DFECAAF31D97"])
+        XCTAssertEqual(v2.state, .unsupported)
+        XCTAssertEqual(v2.candidates, [perdix3])
+        XCTAssertThrowsError(try v2.resolve(descriptorOverride: perdix3))
     }
 
     func testExplicitOverrideForRenamedShearwaterCannotOverrideSharedServiceAmbiguity() throws {
