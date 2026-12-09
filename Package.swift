@@ -26,6 +26,10 @@ let package = Package(
             targets: ["dctool"]
         ),
     ],
+    dependencies: [
+        // Garmin FIT decoding; upstream libdivecomputer has no Garmin driver.
+        .package(url: "https://github.com/garmin/fit-objective-c-sdk.git", from: "21.171.0"),
+    ],
     targets: [
         .executableTarget(
             name: "ShearwaterCLI",
@@ -60,7 +64,11 @@ let package = Package(
         ),
         .target(
             name: "LibDiveComputer",
-            dependencies: ["Clibdivecomputer"],
+            dependencies: [
+                "Clibdivecomputer",
+                // An Objective-C SDK: Apple platforms only.
+                .product(name: "FIT", package: "fit-objective-c-sdk", condition: .when(platforms: [.macOS, .iOS])),
+            ],
             resources: [.copy("Resources/teric.bin")]
         ),
         .executableTarget(
@@ -73,7 +81,8 @@ let package = Package(
         ),
         .testTarget(
             name: "LibDiveComputerTests",
-            dependencies: ["LibDiveComputer"]
+            dependencies: ["LibDiveComputer"],
+            resources: [.copy("Resources/Garmin")]
         ),
     ]
 )

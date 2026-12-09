@@ -145,6 +145,17 @@ Keep the session alive throughout the operation. For a longer-lived app session:
   write. The host must await this before cancelling the physical link. This
   delay is best effort; it is not a device acknowledgement.
 
+### Setting the device clock
+
+Call `try await session.syncTime()` while the session is `ready` to write the
+host's current time and time zone (or `syncTime(to:timeZone:)` for explicit
+values). The state is `syncingTime` meanwhile and returns to `ready`. The C driver
+chooses the register: Shearwater Teric stores UTC plus the UTC offset; other
+Shearwater models store local wall time. A device that rejects the write throws
+`DiveComputerError` with code `.unsupported` and stays ready; other failures end
+the session like a failed download. The CLI equivalent is
+`shearwater-cli sync-time [--device <UUID>]` (`--dummy` for offline testing).
+
 C work runs on a serial worker queue. Concurrent downloads are rejected. Cancel
 the Swift task to interrupt a transfer; the resulting session must be closed and
 reattached before further work. No automatic reconnect policy lives in the library.
@@ -183,6 +194,15 @@ macOS apps also need the Bluetooth hardware entitlement
 `com.apple.security.device.bluetooth`. The CLI embeds its own usage description;
 allow the CLI/terminal host in macOS Bluetooth privacy settings if prompted.
 The library and dummy sessions never create a CoreBluetooth central.
+
+## Garmin FIT logs
+
+Upstream libdivecomputer has no Garmin driver. `GarminFITParser.parse(data:)` or
+`parse(fileURL:)` decodes a Garmin Descent activity `.fit` file into the same
+`DiveLog` model, using Garmin's FIT SDK (Apple platforms only), with source
+`.garminFIT`. A bailout shows as each sample's `mode`. Transfer from the watch is
+not part of this package; hosts import files the user exports. The default fingerprint is the FIT file ID (creation time,
+then serial number). Unused paired tank transmitters are omitted.
 
 ## Dummy devices and fixtures
 
@@ -244,14 +264,29 @@ separate manifest/selected-log protocol. Device information arrives during the
 C download and is included in its result. No live telemetry or device settings
 API is implemented.
 
-Models expose raw data, opaque fingerprints, date/time, optional C-reported dive mode, duration, depth, gases,
-tanks, and time-series depth/temperature/pressure/decompression values. Sample
-timestamps are **milliseconds**, depths **meters**, pressures **bar**, and gas
-fractions are **0...1**. Tank indices match the parser's tank array. Dates retain
-wall-clock components and an optional UTC offset; unknown time zones are not
-silently converted to UTC. Unexposed C fields remain recoverable from `rawData`. The optional dive mode
-remains nil when unavailable, and older JSON without it still decodes; see
-[mode compatibility and validation](docs/testing/dive-mode.md).
+`DiveLog` ([DiveLog.swift](Sources/LibDiveComputer/DiveLog.swift)) is a Swift
+type with no C values in it. Units: time **seconds**, depth **meters**, pressure
+**bar**, temperature **°C**, gas fractions and CNS **0...1**. Anything a computer
+may not record is optional, including tank pressures. It carries:
+
+- `source`: `.libdivecomputer(descriptor)` or `.garminFIT`, the format of
+  `rawData`. `DiveLog.decode(rawData:source:fingerprint:)` parses stored bytes
+  again, and `source.fileExtension` (`bin`/`fit`) names a file for them. A download
+  records the descriptor of the model the device reported, not the opening
+  descriptor, so a re-parse matches the download's; for logs stored without a
+  source, use `descriptor.resolved(model: deviceInfo.model)`.
+- Dive fields: date/time, duration, depths, dive mode, deco model and gradient
+  factors, start location, salinity, surface pressure, temperatures, gases
+  (`GasUsage`) and tanks.
+- Samples: depth, temperature, tank pressures, gas, circuit `mode`, setpoint,
+  PPO2 per sensor, CNS, `deco` status (`DecoKind`), time to surface, remaining
+  bottom time, heart rate, bearing, location and events.
+
+Dates keep wall-clock components and an optional UTC offset; unknown time zones
+are not converted to UTC. `GasUsage` and `DecoKind` encode as names and also
+decode the integer codes earlier versions wrote, so apps' stored JSON stays
+readable. Earlier `DiveLog` JSON itself (CLI `download.json`) does not decode;
+parse its raw files again instead.
 
 ## API migration
 

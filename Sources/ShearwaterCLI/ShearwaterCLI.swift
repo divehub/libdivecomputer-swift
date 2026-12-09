@@ -73,6 +73,19 @@ struct ShearwaterCLI {
         let resolved = try selected.identification.resolve(descriptorOverride: descriptor)
         print("Connecting to \(selected.name) using \(resolved.product)...")
         let device = try await transport.connect(selected, descriptor: descriptor)
+        if options.command == .syncTime {
+            let now = Date(), zone = TimeZone.current
+            do { try await device.syncTime(to: now, timeZone: zone) } catch {
+                await device.close()
+                throw error
+            }
+            await device.close()
+            try Task.checkCancellation()
+            let time = DiveDateTime(date: now, timeZone: zone)
+            print(String(format: "Set device clock to %04d-%02d-%02d %02d:%02d:%02d", time.year, time.month, time.day,
+                time.hour, time.minute, time.second) + " (\(zone.identifier), UTC offset \(time.timezoneOffsetSeconds ?? 0)s)")
+            return
+        }
         let download: DiveDownload
         do {
             download = try await device.download(options: .init(fingerprint: options.fingerprint, limit: options.limit), progress: {
@@ -110,7 +123,7 @@ struct ShearwaterCLI {
 
     private static func printDive(_ dive: DiveLog, index: Int) {
         print("Dive \(index): \(dive.rawData.count) bytes, \(dive.samples.count) samples, \(dive.tanks.count) tanks")
-        if let duration = dive.durationSeconds { print("  Duration: \(duration)s") }
+        if let duration = dive.duration { print("  Duration: \(Int(duration))s") }
         if let depth = dive.maxDepthMeters { print(String(format: "  Max depth: %.2f m", depth)) }
         if let date = dive.dateTime {
             let timezone = date.timezoneOffsetSeconds.map { "UTC offset \($0)s" } ?? "timezone unknown"

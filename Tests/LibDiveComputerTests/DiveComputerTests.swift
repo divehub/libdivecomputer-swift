@@ -10,7 +10,8 @@ final class DiveComputerTests: XCTestCase {
         let dive = try DiveLogParser.parse(data: fixture.rawData, descriptor: descriptor, fingerprint: fixture.fingerprint)
         XCTAssertEqual(dive.rawData, fixture.rawData)
         XCTAssertEqual(dive.fingerprint, fixture.fingerprint)
-        XCTAssertEqual(dive.durationSeconds, 5449)
+        XCTAssertEqual(dive.duration, 5449)
+        XCTAssertEqual(dive.source, .libdivecomputer(descriptor))
         XCTAssertEqual(dive.mode, .openCircuit)
         XCTAssertEqual(try XCTUnwrap(dive.maxDepthMeters), 15.8, accuracy: 0.001)
         XCTAssertEqual(dive.dateTime?.timezoneOffsetSeconds, 32400)
@@ -19,20 +20,29 @@ final class DiveComputerTests: XCTestCase {
         XCTAssertEqual(dive.samples.flatMap(\.pressures).count, 1112)
         XCTAssertEqual(dive.tanks.count, 2)
         XCTAssertEqual(dive.gasMixes.count, 1)
-        XCTAssertEqual(dive.tanks[0].beginPressureBar, 223.94, accuracy: 0.02)
-        XCTAssertEqual(dive.tanks[1].endPressureBar, 66.05, accuracy: 0.02)
+        XCTAssertEqual(try XCTUnwrap(dive.tanks[0].beginPressureBar), 223.94, accuracy: 0.02)
+        XCTAssertEqual(try XCTUnwrap(dive.tanks[1].endPressureBar), 66.05, accuracy: 0.02)
+        XCTAssertEqual(dive.tanks.map(\.usage), [.sidemount, .sidemount])
+        XCTAssertEqual(dive.decoModel, DecoModel(algorithm: .buhlmann, conservatism: 0,
+                                                 gradientFactorLow: 40, gradientFactorHigh: 85))
+        XCTAssertEqual(dive.salinity, DiveSalinity(water: .salt, densityKilogramsPerCubicMeter: 1020))
+        XCTAssertEqual(try XCTUnwrap(dive.atmosphericPressureBar), 1.014, accuracy: 0.001)
+        XCTAssertEqual(Set(dive.samples.compactMap(\.deco?.kind)), [.noDecompression])
+        XCTAssertEqual(dive.samples.compactMap(\.remainingBottomTime).count, 543)
+        XCTAssertEqual(try DiveLog.decode(rawData: dive.rawData, source: dive.source, fingerprint: dive.fingerprint), dive)
         XCTAssertEqual(Set(dive.samples.flatMap(\.pressures).map(\.tankIndex)), [0, 1])
         XCTAssertEqual(try JSONDecoder().decode(DiveLog.self, from: JSONEncoder().encode(dive)), dive)
     }
 
-    func testOldJSONWithoutModeStillDecodes() throws {
-        let fixture = try DummyDiveFixture.bundledTeric()
-        var dive = try DiveLogParser.parse(data: fixture.rawData, descriptor: .shearwater(product: "Teric"))
-        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(dive)) as? [String: Any])
-        object.removeValue(forKey: "mode")
-        let decoded = try JSONDecoder().decode(DiveLog.self, from: JSONSerialization.data(withJSONObject: object))
-        dive.mode = nil
-        XCTAssertEqual(decoded, dive)
+    func testEnumsDecodeEarlierIntegerEncoding() throws {
+        // Apps persisted tanks and deco types before these became Swift enums.
+        let tank = try JSONDecoder().decode(DiveTank.self, from: Data(
+            #"{"gasMixIndex":0,"beginPressureBar":200,"endPressureBar":50,"usage":3}"#.utf8))
+        XCTAssertEqual(tank, DiveTank(gasMixIndex: 0, beginPressureBar: 200, endPressureBar: 50, usage: .sidemount))
+        XCTAssertEqual(try JSONDecoder().decode([DecoKind].self, from: Data("[0,2,\"deepStop\"]".utf8)),
+                       [.noDecompression, .decoStop, .deepStop])
+        XCTAssertThrowsError(try JSONDecoder().decode(GasUsage.self, from: Data("9".utf8)))
+        XCTAssertEqual(String(decoding: try JSONEncoder().encode(GasUsage.diluent), as: UTF8.self), #""diluent""#)
     }
 
     func testMalformedLogAndFingerprintAreRejected() throws {

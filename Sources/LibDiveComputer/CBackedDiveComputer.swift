@@ -53,12 +53,13 @@ final class CBackedDiveComputer: DiveComputerDevice, @unchecked Sendable {
     func download(options: DiveDownloadOptions = .init(),
                          progress: (@Sendable (DiveDownloadProgress) -> Void)? = nil) async throws -> DiveDownload {
         try options.validate()
-        let cancellation = try beginDownload()
-        defer { endDownload(cancellation) }
+        let cancellation = try beginOperation()
+        defer { endOperation(cancellation) }
         return try await withTaskCancellationHandler(operation: {
             try await perform {
                 try cancellation.check()
-                let callback = DownloadCallbacks(options: options, progress: progress, cancellation: cancellation)
+                let callback = DownloadCallbacks(options: options, descriptor: self.descriptor, progress: progress,
+                                                 cancellation: cancellation)
                 let userdata = Unmanaged.passUnretained(callback).toOpaque()
                 try checkDC(dc_device_set_cancel(self.device, { userdata in
                     guard let userdata else { return 1 }
@@ -95,7 +96,7 @@ final class CBackedDiveComputer: DiveComputerDevice, @unchecked Sendable {
                         var parser: OpaquePointer?
                         try checkDC(dc_parser_new(&parser, state.device, data, Int(size)), "Create device parser")
                         defer { dc_parser_destroy(parser) }
-                        state.dives.append(try DiveLogParser.parse(parser: parser, data: bytes, fingerprint: fp))
+                        state.dives.append(try DiveLogParser.parse(parser: parser, data: bytes, descriptor: state.descriptor, fingerprint: fp))
                         return state.options.limit.map { state.dives.count < $0 ? 1 : 0 } ?? 1
                     } catch {
                         state.error = error
@@ -105,8 +106,42 @@ final class CBackedDiveComputer: DiveComputerDevice, @unchecked Sendable {
                 try cancellation.check()
                 if let error = callback.error { throw error }
                 try checkDC(status, "Download dives")
+                // Record the actual model so `DiveLog.decode` reproduces this parse.
+                let actual = try self.descriptor.resolved(model: callback.info?.model)
+                if actual != self.descriptor {
+                    for index in callback.dives.indices { callback.dives[index].source = .libdivecomputer(actual) }
+                }
                 return DiveDownload(descriptor: self.descriptor, deviceInfo: callback.info, dives: callback.dives,
                     limitReached: options.limit.map { callback.dives.count >= $0 } ?? false)
+            }
+        }, onCancel: { cancellation.cancel() })
+    }
+
+    func syncTime(to date: Date, timeZone: TimeZone) async throws {
+        let wallClock = DiveDateTime(date: date, timeZone: timeZone)
+        let cancellation = try beginOperation()
+        defer { endOperation(cancellation) }
+        try await withTaskCancellationHandler(operation: {
+            try await perform {
+                try cancellation.check()
+                let userdata = Unmanaged.passUnretained(cancellation).toOpaque()
+                try checkDC(dc_device_set_cancel(self.device, { userdata in
+                    guard let userdata else { return 1 }
+                    return Unmanaged<DownloadCancellation>.fromOpaque(userdata).takeUnretainedValue().cancelled ? 1 : 0
+                }, userdata), "Install cancellation")
+                defer { dc_device_set_cancel(self.device, nil, nil) }
+                var value = dc_datetime_t(
+                    year: Int32(wallClock.year), month: Int32(wallClock.month), day: Int32(wallClock.day),
+                    hour: Int32(wallClock.hour), minute: Int32(wallClock.minute), second: Int32(wallClock.second),
+                    timezone: Int32(wallClock.timezoneOffsetSeconds ?? 0))
+                // The C driver picks the device's clock register: Shearwater Teric
+                // stores UTC plus this offset; other models store local wall time.
+                let status = dc_device_timesync(self.device, &value)
+                try cancellation.check()
+                if status == DC_STATUS_UNSUPPORTED {
+                    throw DiveComputerError(.unsupported, "This dive computer does not support setting its clock")
+                }
+                try checkDC(status, "Sync time")
             }
         }, onCancel: { cancellation.cancel() })
     }
@@ -117,17 +152,17 @@ final class CBackedDiveComputer: DiveComputerDevice, @unchecked Sendable {
         _ = try? await perform { self.closeHandles() }
     }
 
-    private func beginDownload() throws -> DownloadCancellation {
+    private func beginOperation() throws -> DownloadCancellation {
         state.lock()
         defer { state.unlock() }
         guard !isClosed else { throw DiveComputerError("Device is closed") }
-        guard active == nil else { throw DiveComputerError("A download is already running") }
+        guard active == nil else { throw DiveComputerError(.busy, "A device operation is already running") }
         let cancellation = DownloadCancellation { [stream] in stream.cancel() }
         active = cancellation
         return cancellation
     }
 
-    private func endDownload(_ cancellation: DownloadCancellation) {
+    private func endOperation(_ cancellation: DownloadCancellation) {
         cancellation.complete()
         state.lock()
         active = nil
@@ -184,6 +219,7 @@ final class CBackedDiveComputer: DiveComputerDevice, @unchecked Sendable {
 
 private final class DownloadCallbacks {
     let options: DiveDownloadOptions
+    let descriptor: DiveComputerDescriptor
     let progress: (@Sendable (DiveDownloadProgress) -> Void)?
     let cancellation: DownloadCancellation
     var device: OpaquePointer?
@@ -191,8 +227,10 @@ private final class DownloadCallbacks {
     var info: DiveComputerInfo?
     var error: Error?
 
-    init(options: DiveDownloadOptions, progress: (@Sendable (DiveDownloadProgress) -> Void)?, cancellation: DownloadCancellation) {
+    init(options: DiveDownloadOptions, descriptor: DiveComputerDescriptor,
+         progress: (@Sendable (DiveDownloadProgress) -> Void)?, cancellation: DownloadCancellation) {
         self.options = options
+        self.descriptor = descriptor
         self.progress = progress
         self.cancellation = cancellation
     }
