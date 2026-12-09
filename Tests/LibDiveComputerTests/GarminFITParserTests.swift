@@ -1,3 +1,5 @@
+import ObjcFIT
+import SwiftFIT
 import XCTest
 @testable import LibDiveComputer
 
@@ -75,6 +77,59 @@ final class GarminFITParserTests: XCTestCase {
         let log = try GarminFITParser.parse(fileURL: fixture("20798077560"))
         XCTAssertEqual(try DiveLog.decode(rawData: log.rawData, source: log.source, fingerprint: log.fingerprint), log)
         XCTAssertEqual(log.source.fileExtension, "fit")
+    }
+
+    func testLaterGasSwitchDoesNotApplyBeforeItsTimestamp() throws {
+        // Open circuit, two gases, a switch to the second at 60 s only.
+        let late = try GarminFITParser.parse(messages: syntheticDive(switches: [(60, 1)]), rawData: Data(), fingerprint: nil)
+        XCTAssertEqual(late.samples.filter { $0.time < 60 }.map(\.gasMixIndex), Array(repeating: nil, count: 6))
+        XCTAssertEqual(Set(late.samples.filter { $0.time >= 60 }.map(\.gasMixIndex)), [1])
+        // A switch logged at the first sample sets the starting gas.
+        let logged = try GarminFITParser.parse(messages: syntheticDive(switches: [(0, 0), (60, 1)]), rawData: Data(), fingerprint: nil)
+        XCTAssertEqual(logged.samples.map(\.gasMixIndex), (0..<12).map { $0 < 6 ? 0 : 1 })
+    }
+
+    /// Records every 10 s for 2 minutes from FIT time 1_000_000, gases 21% and 50%.
+    private func syntheticDive(switches: [(seconds: UInt32, gas: UInt32)]) -> FITMessages {
+        let listener = FITListener()
+        let start: FITDateTime = 1_000_000
+        let session = FITSessionMesg()
+        session.setStartTime(FITDate(timestamp: start))
+        session.setSport(FITSportDiving)
+        session.setSubSport(FITSubSportMultiGasDiving)
+        listener.onMesg(session)
+        for (index, oxygen) in [21, 50].enumerated() {
+            let gas = FITDiveGasMesg()
+            gas.setMessageIndex(FITMessageIndex(index))
+            gas.setOxygenContent(FITUInt8(oxygen))
+            gas.setStatus(FITDiveGasStatusEnabled)
+            gas.setMode(FITDiveGasModeOpenCircuit)
+            listener.onMesg(gas)
+        }
+        for second in stride(from: UInt32(0), to: 120, by: 10) {
+            let record = FITRecordMesg()
+            record.setTimestamp(FITDate(timestamp: start + second))
+            record.setDepth(10)
+            listener.onMesg(record)
+        }
+        for change in switches {
+            let event = FITEventMesg()
+            event.setTimestamp(FITDate(timestamp: start + change.seconds))
+            event.setEvent(FITEventDiveGasSwitched)
+            event.setEventType(FITEventTypeMarker)
+            event.setData(change.gas)
+            listener.onMesg(event)
+        }
+        return listener.messages
+    }
+
+    func testStartingGasIsUnknownWithoutAStartSwitchUnlessUnambiguous() {
+        let air = DiveGasMix(oxygen: 0.21), deco = DiveGasMix(oxygen: 0.5)
+        let diluent = DiveGasMix(oxygen: 0.21, usage: .diluent)
+        XCTAssertNil(GarminFITParser.startingGas([air, deco], mode: .openCircuit))
+        XCTAssertEqual(GarminFITParser.startingGas([air], mode: .openCircuit), 0)
+        XCTAssertEqual(GarminFITParser.startingGas([air, diluent], mode: .closedCircuit), 1)
+        XCTAssertNil(GarminFITParser.startingGas([], mode: nil))
     }
 
     func testNonFITDataIsRejected() {

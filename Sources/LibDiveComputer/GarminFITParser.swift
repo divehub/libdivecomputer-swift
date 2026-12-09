@@ -33,7 +33,8 @@ public enum GarminFITParser {
         return listener.messages
     }
 
-    private static func parse(messages: FITMessages, rawData: Data, fingerprint: Data?) throws -> DiveLog {
+    /// Internal for tests that build messages without a file.
+    static func parse(messages: FITMessages, rawData: Data, fingerprint: Data?) throws -> DiveLog {
         let records = messages.getRecordMesgs()
             .filter { $0.isTimestampValid() && $0.isDepthValid() }
             .sorted { $0.getTimestamp().timestamp < $1.getTimestamp().timestamp }
@@ -55,7 +56,10 @@ public enum GarminFITParser {
         let highSetpoint = settings.flatMap { $0.isCcrHighSetpointValid() ? Double($0.getCcrHighSetpoint()) : nil }
         let events = Events(messages.getEventMesgs(), low: lowSetpoint, high: highSetpoint)
 
-        var gasIndex = events.gasSwitches.first.flatMap { gases.position[$0.value] } ?? (gases.mixes.isEmpty ? nil : 0)
+        // Gas switches apply from their timestamp on; Descents log one at the
+        // start. Without it, the starting gas is known only for a loop
+        // (its diluent) or a single gas. A later switch must not apply earlier.
+        var gasIndex = startingGas(gases.mixes, mode: mode)
         var closedCircuit = mode == .closedCircuit || mode == .semiClosed
         var setpoint = lowSetpoint
         var gasCursor = 0, modeCursor = 0, setpointCursor = 0
@@ -138,6 +142,13 @@ public enum GarminFITParser {
             salinity: salinity(settings),
             temperatures: temperatures == DiveTemperatures() ? nil : temperatures,
             gasMixes: gases.mixes, tanks: tanks.tanks, samples: samples)
+    }
+
+    static func startingGas(_ mixes: [DiveGasMix], mode: DiveMode?) -> Int? {
+        if mode == .closedCircuit || mode == .semiClosed, let diluent = mixes.firstIndex(where: { $0.usage == .diluent }) {
+            return diluent
+        }
+        return mixes.count == 1 ? 0 : nil
     }
 
     private static func decoModel(_ settings: FITDiveSettingsMesg?) -> DecoModel? {
