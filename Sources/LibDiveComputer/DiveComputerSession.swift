@@ -5,7 +5,7 @@ import Foundation
 #endif
 
 public enum DiveComputerSessionState: Sendable, Equatable {
-    case detached, preparing, ready, downloading
+    case detached, preparing, ready, downloading, syncingTime
     case failed(DiveComputerError)
 }
 
@@ -16,6 +16,9 @@ public protocol DiveComputerSessionProviding: AnyObject {
     var events: AsyncStream<DiveComputerSessionState> { get }
     func download(options: DiveDownloadOptions, progress: (@Sendable (DiveDownloadProgress) -> Void)?)
         async throws -> DiveDownload
+    /// Sets the device clock while the session is ready. Unsupported devices throw
+    /// `.unsupported` and stay ready; other failures end the session.
+    func syncTime(to date: Date, timeZone: TimeZone) async throws
     func detach()
     func close() async
 }
@@ -23,6 +26,16 @@ public protocol DiveComputerSessionProviding: AnyObject {
 extension DiveComputerSessionProviding {
     public func download(options: DiveDownloadOptions = .init()) async throws -> DiveDownload {
         try await download(options: options, progress: nil)
+    }
+
+    /// Hosts that predate time sync keep compiling; their sessions report it as unsupported.
+    public func syncTime(to date: Date, timeZone: TimeZone) async throws {
+        throw DiveComputerError(.unsupported, "This session does not support setting the device clock")
+    }
+
+    /// Sets the device clock to now in the host's current time zone.
+    public func syncTime() async throws {
+        try await syncTime(to: Date(), timeZone: .current)
     }
 }
 
@@ -101,6 +114,30 @@ final class DiveSessionLifecycle {
             }
             setState(.ready)
             return result
+        } catch {
+            if generation == id {
+                invalidate(state: error is CancellationError ? .detached : .failed(Self.error(error)))
+            }
+            throw error
+        }
+    }
+
+    func syncTime(to date: Date, timeZone: TimeZone) async throws {
+        guard state == .ready, let device else {
+            throw DiveComputerError(.notReady, "The dive session is not ready to set the device clock")
+        }
+        let id = generation
+        setState(.syncingTime)
+        do {
+            try await device.syncTime(to: date, timeZone: timeZone)
+            guard generation == id else {
+                throw DiveComputerError(.disconnected, "The device session ended while setting the clock")
+            }
+            setState(.ready)
+        } catch let error as DiveComputerError where error.code == .unsupported && generation == id {
+            // The device answered; the link and protocol session remain usable.
+            setState(.ready)
+            throw error
         } catch {
             if generation == id {
                 invalidate(state: error is CancellationError ? .detached : .failed(Self.error(error)))
@@ -219,6 +256,9 @@ final class DiveSessionLifecycle {
             progress: (@Sendable (DiveDownloadProgress) -> Void)? = nil
         ) async throws -> DiveDownload {
             try await lifecycle.download(options: options, progress: progress)
+        }
+        public func syncTime(to date: Date, timeZone: TimeZone) async throws {
+            try await lifecycle.syncTime(to: date, timeZone: timeZone)
         }
         public func detach() { lifecycle.detach() }
         /// Forward the host central's disconnection/power-loss event immediately.

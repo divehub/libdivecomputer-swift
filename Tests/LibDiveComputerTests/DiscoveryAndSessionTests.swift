@@ -216,4 +216,34 @@ extension DiscoveryAndSessionTests {
         await lifecycle.close()
         XCTAssertEqual(recorder.events, ["abort", "close"])
     }
+
+    @MainActor
+    func testDummyTimeSyncReturnsToReadyAndUnsupportedKeepsSession() async throws {
+        let session = DummyDiveComputerSession()
+        try await session.attach(configuration: .init(connectionDelayMilliseconds: 0, downloadDelayMilliseconds: 0))
+        var states = session.events.makeAsyncIterator()
+        _ = await states.next()
+        try await session.syncTime()
+        let syncing = await states.next()
+        let ready = await states.next()
+        XCTAssertEqual(syncing, .syncingTime)
+        XCTAssertEqual(ready, .ready)
+
+        let rejecting = DummyDiveComputerSession()
+        try await rejecting.attach(configuration: .init(
+            connectionDelayMilliseconds: 0, downloadDelayMilliseconds: 0, supportsTimeSync: false))
+        do { try await rejecting.syncTime(); XCTFail("Unsupported sync accepted") } catch let error as DiveComputerError {
+            XCTAssertEqual(error.code, .unsupported)
+        }
+        XCTAssertEqual(rejecting.state, .ready)
+        let afterRejection = try await rejecting.download()
+        XCTAssertEqual(afterRejection.dives.count, 1)
+    }
+
+    func testDummyRecordsWallClockInRequestedZone() async throws {
+        let device = try DummyDiveComputer(delayMilliseconds: 0)
+        try await device.syncTime(to: Date(timeIntervalSince1970: 1_796_819_696), timeZone: TimeZone(identifier: "Asia/Tokyo")!)
+        let written = await device.syncedTimes
+        XCTAssertEqual(written, [DiveDateTime(year: 2026, month: 12, day: 9, hour: 21, minute: 34, second: 56, timezoneOffsetSeconds: 32_400)])
+    }
 }

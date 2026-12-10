@@ -26,11 +26,15 @@ public actor DummyDiveComputer: DiveComputerDevice {
     private let dives: [DiveLog]
     private let delayMilliseconds: UInt64
     private let failureAfterDives: Int?
+    private let supportsTimeSync: Bool
+    /// Clock values written by `syncTime`, oldest first.
+    public private(set) var syncedTimes: [DiveDateTime] = []
     private var closed = false
     private var downloading = false
 
     public init(descriptor: DiveComputerDescriptor? = nil, fixtures: [DummyDiveFixture]? = nil,
-                delayMilliseconds: UInt64 = 100, failureAfterDives: Int? = nil) throws {
+                delayMilliseconds: UInt64 = 100, failureAfterDives: Int? = nil,
+                supportsTimeSync: Bool = true) throws {
         let selected = try descriptor ?? .shearwater(product: "Teric")
         if fixtures == nil && (selected.vendor != "Shearwater" || selected.product != "Teric") {
             throw DiveComputerError("Supply matching raw fixtures for a dummy model other than Teric")
@@ -41,6 +45,7 @@ public actor DummyDiveComputer: DiveComputerDevice {
         }
         self.delayMilliseconds = delayMilliseconds
         self.failureAfterDives = failureAfterDives
+        self.supportsTimeSync = supportsTimeSync
     }
 
     public func download(options: DiveDownloadOptions = .init(),
@@ -67,6 +72,15 @@ public actor DummyDiveComputer: DiveComputerDevice {
         try checkOpen()
         return .init(descriptor: descriptor, deviceInfo: .init(model: descriptor.model, firmware: 0, serial: 123456), dives: result,
             limitReached: options.limit.map { result.count >= $0 } ?? false)
+    }
+
+    public func syncTime(to date: Date, timeZone: TimeZone) async throws {
+        try checkOpen()
+        guard !downloading else { throw DiveComputerError(.busy, "A device operation is already running") }
+        guard supportsTimeSync else {
+            throw DiveComputerError(.unsupported, "This dive computer does not support setting its clock")
+        }
+        syncedTimes.append(DiveDateTime(date: date, timeZone: timeZone))
     }
 
     public func close() async { closed = true }

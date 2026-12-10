@@ -1,6 +1,6 @@
 # Current Slice
 
-Exposed the C parser's optional dive mode for DivePlanner's persistent logbook and statistics, with real/dummy parser parity and backward-compatible JSON. Build and all 41 tests pass; the C submodule and verified Petrel shutdown path are unchanged. See [verification](testing/dive-mode.md).
+Made `DiveLog` a Swift type (source + reparse, Swift enums, optional tank pressures, deco model, location, salinity, temperatures, PPO2, events, per-sample circuit, public initializers) on top of the time sync and Garmin FIT port. Build and all package tests pass; physical clock writes are unverified.
 
 # Status
 
@@ -8,9 +8,10 @@ COMPLETE
 
 # Next Slices
 
-1. When requested, use another user-confirmed Bluetooth-mode reset to check incremental transfer with fingerprint `6A9D3EDE` on the new C pin.
-2. Test physical disconnect/cancellation in another separately prepared session as needed.
-3. Verify DivePlanner's physical host path and a nonempty incremental transfer when the user requests/prepares those checks.
+1. When the user prepares a Bluetooth-mode reset, run `shearwater-cli sync-time` against the Petrel 2 and confirm the device clock (local-time register).
+2. When requested, use another user-confirmed Bluetooth-mode reset to check incremental transfer with fingerprint `6A9D3EDE` on the new C pin.
+3. Test physical disconnect/cancellation in another separately prepared session as needed.
+4. Verify DivePlanner's physical host path and a nonempty incremental transfer when the user requests/prepares those checks.
 
 # Handoff
 

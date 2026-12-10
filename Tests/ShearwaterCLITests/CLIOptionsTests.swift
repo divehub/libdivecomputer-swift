@@ -13,6 +13,13 @@ final class CLIOptionsTests: XCTestCase {
         XCTAssertNil(try CLIOptions.parse(["download"]).product)
     }
 
+    func testSyncTimeAcceptsConnectionOptionsOnly() throws {
+        let options = try CLIOptions.parse(["sync-time", "--dummy"])
+        XCTAssertEqual(options.command, .syncTime)
+        XCTAssertEqual(options.product, "Teric")
+        XCTAssertNil(try CLIOptions.parse(["sync-time", "--timeout", "5"]).product)
+    }
+
     func testInvalidArgumentsFailBeforeBluetooth() {
         let cases = [
             ["decode"], ["download", "--product"], ["scan", "--product", "Teric"],
@@ -21,6 +28,7 @@ final class CLIOptionsTests: XCTestCase {
             ["download", "--dummy", "--fingerprint", "GG"], ["download", "--dummy", "--device", "wrong"],
             ["download", "--dummy", "--product", "Perdix"], ["decode", "--product", "Teric"],
             ["scan", "--dummy", "--dummy"], ["download", "--dummy", "--typo"],
+            ["sync-time", "--limit", "1"], ["sync-time", "--fingerprint", "AA"], ["sync-time", "--output", "x"],
         ]
         for arguments in cases { XCTAssertThrowsError(try CLIOptions.parse(arguments), "\(arguments)") }
     }

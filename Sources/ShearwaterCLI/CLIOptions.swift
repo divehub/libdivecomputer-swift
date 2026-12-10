@@ -2,7 +2,7 @@ import Foundation
 import LibDiveComputer
 
 struct CLIOptions {
-    enum Command: String { case scan, download, decode, help }
+    enum Command: String { case scan, download, decode, help, syncTime = "sync-time" }
     var command: Command = .help
     var dummy = false
     var product: String?
@@ -66,15 +66,16 @@ struct CLIOptions {
         case .scan: allowed = ["--dummy", "--timeout"]
         case .decode: allowed = ["--product"]
         case .download: allowed = ["--dummy", "--timeout", "--product", "--device", "--limit", "--fingerprint", "--output"]
+        case .syncTime: allowed = ["--dummy", "--timeout", "--product", "--device"]
         case .help: allowed = []
         }
         if let invalid = seen.subtracting(allowed).sorted().first { throw DiveComputerError("\(invalid) is not valid for \(command.rawValue)") }
-        if command == .download && result.dummy && result.product == nil { result.product = "Teric" }
+        if [.download, .syncTime].contains(command) && result.dummy && result.product == nil { result.product = "Teric" }
         if command == .decode {
             guard result.product != nil else { throw DiveComputerError("--product is required; run dctool list-shearwater") }
         }
         if command == .decode && result.input == nil { throw DiveComputerError("decode requires a raw-log path") }
-        if result.dummy, result.product?.caseInsensitiveCompare("Teric") != .orderedSame, command == .download {
+        if result.dummy, result.product?.caseInsensitiveCompare("Teric") != .orderedSame, [.download, .syncTime].contains(command) {
             throw DiveComputerError("The bundled dummy fixture uses --product Teric")
         }
         return result
@@ -86,12 +87,14 @@ struct CLIOptions {
       shearwater-cli download [--product <name>] [--device <UUID>] [--timeout 10]
                              [--limit <count>] [--fingerprint <hex>] [--output <directory>]
       shearwater-cli download --dummy [--limit <count>] [--fingerprint <hex>] [--output <directory>]
+      shearwater-cli sync-time [--product <name>] [--device <UUID>] [--timeout 10] [--dummy]
       shearwater-cli decode --product <name> <raw-log>
 
     Product is resolved from the BLE profile; --product overrides the opening descriptor.
     Scan reports every matching device. Download requires --device if more than one is found.
     Each download creates a new subdirectory containing raw .bin files and parsed download.json.
     Fingerprints are opaque bytes printed as hex; reuse the latest fingerprint for incremental sync.
+    sync-time sets the device clock to this Mac's current time and time zone.
     Ctrl-C cancels a transfer and closes the connection.
 
     Examples:

@@ -17,13 +17,16 @@ public struct DummyDiveComputerConfiguration: Sendable {
     public var failureAfterDives: Int?
     public var fixtures: [DummyDiveFixture]?
     public var descriptor: DiveComputerDescriptor?
+    /// False simulates a device that rejects clock writes.
+    public var supportsTimeSync: Bool
 
     public init(
         id: UUID = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, name: String = "Teric",
         signalStrengths: [Int] = [-85, -55], availability: DummyBluetoothAvailability = .poweredOn,
         connectionDelayMilliseconds: UInt64 = 100, setupError: DiveComputerError? = nil,
         downloadDelayMilliseconds: UInt64 = 100, failureAfterDives: Int? = nil,
-        fixtures: [DummyDiveFixture]? = nil, descriptor: DiveComputerDescriptor? = nil
+        fixtures: [DummyDiveFixture]? = nil, descriptor: DiveComputerDescriptor? = nil,
+        supportsTimeSync: Bool = true
     ) {
         self.id = id
         self.name = name
@@ -35,6 +38,7 @@ public struct DummyDiveComputerConfiguration: Sendable {
         self.failureAfterDives = failureAfterDives
         self.fixtures = fixtures
         self.descriptor = descriptor
+        self.supportsTimeSync = supportsTimeSync
     }
 
     public func advertisement(at index: Int = 0) -> DiveComputerAdvertisement {
@@ -63,13 +67,17 @@ public final class DummyDiveComputerSession: DiveComputerSessionProviding {
             return try DummyDiveComputer(
                 descriptor: configuration.descriptor, fixtures: configuration.fixtures,
                 delayMilliseconds: configuration.downloadDelayMilliseconds,
-                failureAfterDives: configuration.failureAfterDives)
+                failureAfterDives: configuration.failureAfterDives,
+                supportsTimeSync: configuration.supportsTimeSync)
         }
     }
     public func download(
         options: DiveDownloadOptions = .init(), progress: (@Sendable (DiveDownloadProgress) -> Void)? = nil
     ) async throws -> DiveDownload {
         try await lifecycle.download(options: options, progress: progress)
+    }
+    public func syncTime(to date: Date, timeZone: TimeZone) async throws {
+        try await lifecycle.syncTime(to: date, timeZone: timeZone)
     }
     public func detach() { lifecycle.detach() }
     public func linkDidDisconnect() { lifecycle.disconnected() }

@@ -4,7 +4,7 @@ import Clibdivecomputer
 public struct DiveComputerError: Error, LocalizedError, Sendable, Equatable {
     public enum Code: String, Sendable, Codable {
         case invalidArgument, busy, ambiguousDevice, unsupportedProfile, disconnected
-        case setupTimeout, notReady, protocolFailure, cancelled, other
+        case setupTimeout, notReady, protocolFailure, cancelled, unsupported, other
     }
     public let code: Code
     public let message: String
@@ -75,6 +75,15 @@ public struct DiveComputerDescriptor: Hashable, Codable, Sendable {
         return result
     }
 
+    /// The descriptor for a device's actual model, as reported during a download.
+    /// Opening descriptors can name a related model (a "Petrel" advertisement opens
+    /// as Petrel 2); parsers created from the actual model decode like the download did.
+    /// Returns `self` when the model is unknown or has no descriptor.
+    public func resolved(model: UInt32?) throws -> Self {
+        guard let model, model != self.model else { return self }
+        return try Self.all().first { $0.vendor == vendor && $0.family == family && $0.model == model } ?? self
+    }
+
     func withPointer<T>(_ body: (OpaquePointer) throws -> T) throws -> T {
         var iterator: OpaquePointer?
         try checkDC(dc_descriptor_iterator_new(&iterator, nil), "List descriptors")
@@ -95,71 +104,6 @@ public struct DiveComputerDescriptor: Hashable, Codable, Sendable {
         }
         throw DiveComputerError("Descriptor is unavailable in the linked C library")
     }
-}
-
-/// A wall-clock date with an optional UTC offset. Unknown time zones stay unknown.
-public struct DiveDateTime: Codable, Equatable, Sendable {
-    public var year: Int
-    public var month: Int
-    public var day: Int
-    public var hour: Int
-    public var minute: Int
-    public var second: Int
-    public var timezoneOffsetSeconds: Int?
-}
-
-public struct DiveGasMix: Codable, Equatable, Sendable {
-    public var oxygen: Double
-    public var helium: Double
-    public var nitrogen: Double
-    public var usage: UInt32
-}
-
-public struct DiveTank: Codable, Equatable, Sendable {
-    public var gasMixIndex: UInt32?
-    public var volumeLiters: Double?
-    public var workingPressureBar: Double?
-    public var beginPressureBar: Double
-    public var endPressureBar: Double
-    public var usage: UInt32
-}
-
-public struct DivePressureSample: Codable, Equatable, Sendable {
-    public var tankIndex: UInt32
-    public var pressureBar: Double
-}
-
-public struct DiveSample: Codable, Equatable, Sendable {
-    public var timeMilliseconds: UInt32
-    public var depthMeters: Double?
-    public var temperatureCelsius: Double?
-    public var pressures: [DivePressureSample] = []
-    public var gasMixIndex: UInt32?
-    public var setpoint: Double?
-    public var cns: Double?
-    public var decoType: UInt32?
-    public var decoDepthMeters: Double?
-    public var decoTimeSeconds: UInt32?
-    public var timeToSurfaceSeconds: UInt32?
-}
-
-public enum DiveMode: String, Codable, Equatable, Sendable {
-    case freedive, gauge, openCircuit, closedCircuit, semiClosed
-}
-
-public struct DiveLog: Codable, Equatable, Sendable {
-    /// Opaque bytes supplied by the C download callback; persist for incremental sync.
-    public var fingerprint: Data
-    public var rawData: Data
-    public var dateTime: DiveDateTime?
-    public var durationSeconds: UInt32?
-    public var maxDepthMeters: Double?
-    public var averageDepthMeters: Double?
-    public var gasMixes: [DiveGasMix]
-    public var tanks: [DiveTank]
-    public var samples: [DiveSample]
-    /// Nil when the C parser does not report a mode. Older JSON remains decodable.
-    public var mode: DiveMode? = nil
 }
 
 public struct DiveComputerInfo: Codable, Equatable, Sendable {
@@ -228,12 +172,20 @@ public protocol DiveComputerDevice: AnyObject, Sendable {
         options: DiveDownloadOptions,
         progress: (@Sendable (DiveDownloadProgress) -> Void)?
     ) async throws -> DiveDownload
+    /// Sets the device clock to `date` as seen in `timeZone`. Throws `.unsupported`
+    /// when the device or its C driver cannot set the clock; the device stays usable.
+    func syncTime(to date: Date, timeZone: TimeZone) async throws
     func close() async
 }
 
 public extension DiveComputerDevice {
     func download(options: DiveDownloadOptions = .init()) async throws -> DiveDownload {
         try await download(options: options, progress: nil)
+    }
+
+    /// Devices that cannot set their clock need not implement this.
+    func syncTime(to date: Date, timeZone: TimeZone) async throws {
+        throw DiveComputerError(.unsupported, "This dive computer does not support setting its clock")
     }
 }
 
