@@ -18,6 +18,8 @@ public struct DiveLog: Codable, Hashable, Sendable {
     public var decoModel: DecoModel?
     /// Where the dive started, when the computer has GPS.
     public var location: DiveLocation?
+    /// Where the diver surfaced, when the computer recorded it (Garmin does).
+    public var endLocation: DiveLocation?
     public var salinity: DiveSalinity?
     public var atmosphericPressureBar: Double?
     public var temperatures: DiveTemperatures?
@@ -32,7 +34,8 @@ public struct DiveLog: Codable, Hashable, Sendable {
         maxDepthMeters: Double? = nil, averageDepthMeters: Double? = nil, mode: DiveMode? = nil,
         decoModel: DecoModel? = nil, location: DiveLocation? = nil, salinity: DiveSalinity? = nil,
         atmosphericPressureBar: Double? = nil, temperatures: DiveTemperatures? = nil,
-        gasMixes: [DiveGasMix] = [], tanks: [DiveTank] = [], samples: [DiveSample] = []
+        gasMixes: [DiveGasMix] = [], tanks: [DiveTank] = [], samples: [DiveSample] = [],
+        endLocation: DiveLocation? = nil
     ) {
         self.source = source
         self.fingerprint = fingerprint
@@ -44,6 +47,7 @@ public struct DiveLog: Codable, Hashable, Sendable {
         self.mode = mode
         self.decoModel = decoModel
         self.location = location
+        self.endLocation = endLocation
         self.salinity = salinity
         self.atmosphericPressureBar = atmosphericPressureBar
         self.temperatures = temperatures

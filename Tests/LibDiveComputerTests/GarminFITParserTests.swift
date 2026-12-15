@@ -67,6 +67,19 @@ final class GarminFITParserTests: XCTestCase {
         XCTAssertEqual(log.fingerprint, Data([1, 2]))
     }
 
+    func testEntryAndSurfacingPositionsComeFromTheSession() throws {
+        let log = try GarminFITParser.parse(fileURL: fixture("20798077560"))
+        let entry = try XCTUnwrap(log.location), exit = try XCTUnwrap(log.endLocation)
+        XCTAssertEqual(entry.latitude, 35.02907, accuracy: 0.0001)
+        XCTAssertEqual(entry.longitude, 138.78915, accuracy: 0.0001)
+        // The watch fixes the position again on surfacing, a little way from the entry.
+        XCTAssertNotEqual(exit, entry)
+        XCTAssertEqual(exit.latitude, entry.latitude, accuracy: 0.01)
+        XCTAssertEqual(exit.longitude, entry.longitude, accuracy: 0.01)
+        // A dive with no fix on surfacing has no end position.
+        XCTAssertNil(try GarminFITParser.parse(fileURL: fixture("21019905244")).endLocation)
+    }
+
     func testDefaultFingerprintIsStablePerActivity() throws {
         let first = try GarminFITParser.parse(fileURL: fixture("20790151505")).fingerprint
         XCTAssertEqual(first, try GarminFITParser.parse(data: Data(contentsOf: fixture("20790151505"))).fingerprint)
