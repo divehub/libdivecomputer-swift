@@ -141,7 +141,8 @@ public enum GarminFITParser {
             location: startLocation(session: session) ?? samples.lazy.compactMap(\.location).first,
             salinity: salinity(settings),
             temperatures: temperatures == DiveTemperatures() ? nil : temperatures,
-            gasMixes: gases.mixes, tanks: tanks.tanks, samples: samples)
+            gasMixes: gases.mixes, tanks: tanks.tanks, samples: samples,
+            endLocation: endLocation(session: session) ?? samples.lazy.compactMap(\.location).last)
     }
 
     static func startingGas(_ mixes: [DiveGasMix], mode: DiveMode?) -> Int? {
@@ -170,6 +171,13 @@ public enum GarminFITParser {
         guard let session, session.isStartPositionLatValid(), session.isStartPositionLongValid() else { return nil }
         return DiveLocation(latitude: degrees(session.getStartPositionLat()),
                             longitude: degrees(session.getStartPositionLong()))
+    }
+
+    /// Where the diver surfaced: the fix the watch takes after the dive.
+    private static func endLocation(session: FITSessionMesg?) -> DiveLocation? {
+        guard let session, session.isEndPositionLatValid(), session.isEndPositionLongValid() else { return nil }
+        return DiveLocation(latitude: degrees(session.getEndPositionLat()),
+                            longitude: degrees(session.getEndPositionLong()))
     }
 
     private static func degrees(_ semicircles: FITSInt32) -> Double {
